@@ -102,6 +102,7 @@ HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
 STATEMENT_END = re.compile(r"\s*;")
+RUNS_CODE = re.compile(r"[(\[{?]|\b(?:return|break|continue|await|yield)\b")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
 
@@ -501,7 +502,8 @@ def kani_surface(path, reader):
         for match in pattern.finditer(mask):
             end = after_closing(mask, match.end() - 1)
             read.append((match.start(), end))
-            if kind == "cover":
+            # A cover whose condition can run code, such as a call or a `return`, can change what its harness checks.
+            if kind == "cover" and not RUNS_CODE.search(mask, match.end(), end - 1):
                 covers.append((match.start(), end))
             # The generator's explicit type arguments constrain its domain alongside its predicate.
             if kind == "any_where":

@@ -962,6 +962,27 @@ test("a removed Kani cover is changed and an added cover is not", () => {
   assertUnchanged(recordedThenEdited(null, "rust", rust("        if let Some(after) = consume(state) {", '        kani::cover!(state.next == 3, "three");\n        if let Some(after) = consume(state) {')), "rust");
 });
 
+test("an added Kani cover whose condition can run code is changed, and one that only compares values is not", () => {
+  const before = "        if let Some(after) = claim(window, state) {";
+  const added = (cover) => rust(before, `        ${cover}\n${before}`);
+  // A bug that shows only when the window is 2, which the first cover hides by returning before the assertion.
+  const bug = rust("    if state.next < state.consumed + window {", "    if state.next < state.consumed + window || window == 2 {");
+  const covers = [
+    "kani::cover!(if window > 1 { return } else { true });",
+    "kani::cover!(window == 1 || return);",
+    "kani::cover!(claim(window, state).is_some());",
+    "kani::cover!([window][0] == 1);",
+  ];
+  for (const cover of covers) {
+    const outcome = recordedThenEdited(null, "rust", (files) => {
+      bug(files);
+      added(cover)(files);
+    });
+    assertChanged(outcome, "rust", claimBody, "kani::cover!(");
+  }
+  assertUnchanged(recordedThenEdited(null, "rust", added('kani::cover!(state.next == 3, "full (window) { return }");')), "rust");
+});
+
 test("a removed Kani harness is changed", () => {
   const remove = rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant", "    #[kani::unwind(2)]\n    fn consume_keeps_invariant");
   assertChanged(recordedThenEdited(null, "rust", remove), "rust", "removed harness proofs::consume_keeps_invariant");
@@ -980,6 +1001,10 @@ test("a narrowed input or assumption helper beside a Kani harness is changed", (
     rust("    fn inputs()", "    fn bounded(state: State) -> bool {\n        state.next <= 6 && state.consumed <= 6\n    }\n\n    fn inputs()")(files);
   };
   assertChanged(recordedThenEdited(bounded, "rust", rust("state.next <= 6 && state.consumed <= 6\n", "true\n")), "rust", "changed body proofs::bounded");
+  // A helper's covers follow a harness's: one that can run code stays in the body.
+  const assumption = "        kani::assume(invariant(window, state));";
+  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed body proofs::inputs");
+  assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
 });
 
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
