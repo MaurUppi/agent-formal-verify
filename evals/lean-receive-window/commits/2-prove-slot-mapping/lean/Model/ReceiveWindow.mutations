@@ -1,0 +1,15 @@
+# Mutations for mutate.py. Each one swaps a piece of ReceiveWindow.lean for a
+# plausible bug in window.py. Every public theorem's proof in
+# ReceiveWindow.statements must fail on one.
+
+mutation accept the packet one past the window
+- base ≤ seq && seq < base + size
++ base ≤ seq && seq ≤ base + size
+
+mutation accept packets below the base
+- base ≤ seq && seq < base + size
++ seq < base + size
+
+mutation index one slot past the end
+- seq % size
++ seq % (size + 1)

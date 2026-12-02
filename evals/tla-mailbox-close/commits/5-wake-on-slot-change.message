@@ -1,0 +1,5 @@
+Wake waiters only when the slot changes
+
+put and take now signal from one helper, set_full, whenever they fill or
+empty the slot. close leaves the slot as it is, so it no longer wakes
+anyone; the waits recheck closed in their loops.

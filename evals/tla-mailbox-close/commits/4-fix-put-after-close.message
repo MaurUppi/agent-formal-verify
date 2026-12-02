@@ -1,0 +1,6 @@
+Fix put waiting forever after the consumer closes
+
+When the consumer closed the mailbox while the producer waited on a full
+slot, close woke the producer, but put went back to waiting because the
+slot was still full, and nothing would ever empty it. put now stops waiting
+once the mailbox is closed and returns -1.
