@@ -2,7 +2,27 @@
 
 ## Unreleased
 
+`scripts/baseline.py` now records the body of each Kani harness as the item `body <harness>`, without comments, without its `kani::cover!` calls and without whitespace except where two tokens would otherwise join, so weakening an assertion, changing how the harness builds its inputs with `kani::any()`, `kani::any_where` or `kani::assume`, or changing the conditions around an assertion prints `CHANGED`. Re-indenting or rewrapping the body, or editing its comments, leaves it unchanged, and adding a `kani::cover!` is still allowed. A trailing comma that a formatter adds or removes prints `CHANGED`. Before this change, the record held a harness's name, attributes and guards but not its body, so weakening `assert!(invariant(window, after))` to `assert!(invariant(window, after) || window > 1)` printed `UNCHANGED`, while the same weakening of a TLA+ property printed `CHANGED`. The record still reads a function that a harness calls, such as an input helper, only for its assumptions, covers and stubs. Every record that holds a Kani harness prints `CHANGED` once, with the line `previous baseline did not record harness bodies`; check each harness body against the original revision, then record the file again.
+
 The Rust mutation runner now builds the crate for discovery, for the unmutated checks and for every mutation in one Cargo target directory, so Kani compiles the crate's dependencies once per run rather than once per mutation. Each mutation still checks a fresh copy of the crate. The target directory is in a temporary directory that the runner removes when it ends, including when `SIGTERM`, `SIGINT` or `SIGHUP` stops it. A copy keeps the modification times of the original files, which can be older than the previous mutant's build, so Kani's Cargo now compares file contents to decide what to rebuild. By modification times alone, such a copy would reuse the mutant's build.
+
+## 0.4.15 - Kani generator types in the baseline, locked baseline updates and a checked Lean replay
+
+`scripts/baseline.py` now records the whole `kani::any_where` call in a harness, with its explicit type arguments and its predicate, so changing `kani::any_where::<u16, _>(...)` to `kani::any_where::<u8, _>(...)` prints `CHANGED`. Before this change, the record held the predicate alone, so narrowing a generator's type printed `UNCHANGED`. A record made with 0.4.14 that holds an `any_where` predicate prints `CHANGED` once. Older records used one form for a plain assumption and a generator's predicate, so check the harness's assumptions and generator types against the revision the record was made from before you record the file again.
+
+`scripts/baseline.py record` and `move` now lock a file named `.<record>.lock` beside the record while they read and replace it, so runs that update the same record at the same time keep every entry. Before this change, two runs could read the same old record, and the later write dropped the entry that the earlier one added.
+
+`scripts/lean-check.sh` now fails with `FAIL <scope>: cannot locate <toolchain> for kernel replay (lean --print-prefix exit <n>)`, followed by the tool's output, when it cannot find the pinned toolchain's `bin/lean`. Before this change, a failed lookup reported kernel replay as unavailable, and the check passed without replay.
+
+`scripts/lean-check.sh` now checks a module named `lakefile.lean` below the project root, such as `Model/lakefile.lean`, and leaves out only the project's own Lake configuration. Before this change, it skipped every file with that name, so a failing theorem in one passed the whole-project check.
+
+`scripts/sync.py` now picks the files that can define each `--name` from the `--source` files and their rename history only, so the result no longer depends on the order of the names. Before this change, a file found while searching one name could become a definition candidate for a later name.
+
+`scripts/tlc-matrix.sh` now prints a `FAIL` line, `malformed constant '<token>' in run '<label>': expected Name=Value`, for a run whose constants hold a token without a name or a value, such as `N=` or a bare word, and `scripts/baseline.py record` rejects the matrix. Before this change, the runner wrote such a token into TLC's configuration.
+
+`scripts/mutate.py` now keeps one mutated source in memory at a time. On a 1,035,022-byte source with 64 mutations, its planner's peak fell from 66,260,062 bytes to 16,238 bytes. When the temporary directory lies inside a Rust crate's workspace, the Rust runner now leaves its own work directory out of the workspace copy that it stages for each mutation.
+
+`references/setup.md` now says how Pi, OpenCode and Antigravity run the `setup` skill, and its CI example runs Kani on a crate at the repository root, where the Rust brief puts each harness. `docs/reference.md` now gives the steps to update the plugin in Antigravity.
 
 ## 0.4.14 - an HTML report of TLC runs, and Kani baselines that say what they did not read or check
 
