@@ -1069,6 +1069,20 @@ const arbitrary = (body) => (files) => {
 const anyState = arbitrary("State { next: kani::any(), consumed: kani::any() }");
 const anyOwner = "proofs::<impl kani::Arbitrary for State>::any";
 
+test("a braced const argument leaves the impl methods visible", () => {
+  const source = `const WIDTH: usize = 2;
+struct Input<const N: usize, const M: usize>;
+impl Input<{ WIDTH * 2 }, { WIDTH + 1 }> {
+    fn sample() -> u8 { kani::any() }
+}
+#[kani::proof]
+fn bounded() { assert!(Input::<4, 3>::sample() < 128); }
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
+    "changed body <impl Input<{WIDTH*2},{WIDTH+1}>>::sample");
+});
+
 test("a narrowed input that a Kani Arbitrary impl beside a harness builds is changed", () => {
   assertChanged(recordedThenEdited(anyState, "rust", rust("next: kani::any()", "next: 0")), "rust", `changed body ${anyOwner}`);
   assertUnchanged(recordedThenEdited(anyState, "rust", rust("impl kani::Arbitrary for State {", "impl kani :: Arbitrary\n    for State\n    {")), "rust");
