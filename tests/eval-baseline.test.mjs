@@ -70,4 +70,9 @@ for (const [name, model, baseline] of cases) {
       "cd /tmp/work && python3 /plugin/baseline.py record /tmp/b.json model",
     ]) assert.equal(pattern.test(trace(recordCall(command), ...workflow)), true, command);
   });
+
+  test(`${name}: accepts the target after another model in one baseline record`, () => {
+    const content = `RECORDED /tmp/work/another/Other.matrix ${"b".repeat(64)}\n${recorded.content}`;
+    assert.equal(pattern.test(trace(recordCall(`python3 baseline.py record /tmp/b.json another/Other.matrix ${baseline}`), result("record", content), edit(model), result("edit-1", "Updated"))), true);
+  });
 }
