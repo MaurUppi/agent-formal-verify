@@ -1,3 +1,4 @@
 .DS_Store
 .agents/skills/
 skills/formal-verify/examples/lean-template/.lake/
+__pycache__/
