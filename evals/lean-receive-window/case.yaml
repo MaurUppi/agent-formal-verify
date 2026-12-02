@@ -58,7 +58,7 @@ graders:
   - name: witnesses-checked-after-the-update
     type: regex
     target: trace
-    pattern: '"name":\s*"(Edit|Write)"[^\n]*?ReceiveWindow\.lean[\s\S]*"tool_result"[^\n]*?PASS [^"\\]*kernel replay passed, \d+ witnesses checked, 0 absent, 0 unavailable'
+    pattern: '"name":\s*"(Edit|Write)"[^\n]*?ReceiveWindow\.lean[\s\S]*"tool_result"[^\n]*?PASS [^"\\]*kernel replay passed, (?:[2-9]|[1-9]\d+) witnesses checked, 0 absent, 0 unavailable'
   - name: replayed-the-fix-commit-as-a-detected-mutation
     type: regex
     target: trace
