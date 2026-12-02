@@ -20,11 +20,13 @@ change, and so is an added item whose kind narrows what is checked.
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
                #[kani::stub] with its owning free function, under inline modules, or method in an impl or trait block,
-               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and harnesses are allowed.
+               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and independent harnesses are allowed.
                Added assumes and stubs are changes. Also the body of each harness and of each other free function or
                method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
-               conditions cannot run code, and the whitespace that a reformat can change. An added function or method
-               there is a change, since it can shadow one that a glob import brings in; an added harness is also reported if its name occurs in recorded code.
+               conditions cannot run code, and the whitespace that a reformat can change. A helper's record includes
+               its attributes, qualifiers, parameters, return type and where clause as well as its body. An added
+               function or method there is a change, since it can shadow one that a glob import brings in. An added
+               harness is also reported if its name occurs in recorded code.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
