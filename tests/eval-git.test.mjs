@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fixture, removeFixtures, root } from "./helpers.mjs";
@@ -17,7 +17,7 @@ function setup(homeName, xcodeName) {
   mkdirSync(join(xcode, "usr/bin"), { recursive: true });
   writeFileSync(join(xcode, "usr/bin/git"), '#!/bin/sh\nprintf "fixture git: %s\\n" "$@"\n', { mode: 0o755 });
   const env = { HOME: home, PATH: "/usr/bin:/bin", MOCK_XCODE: xcode };
-  const provide = () => spawnSync("/bin/bash", ["-c", 'uname() { printf "Darwin\\n"; }; xcode-select() { printf "%s\\n" "$MOCK_XCODE"; }; source "$1"; provide_git', "bash", join(root, "evals/lib/fixture.sh")], { env, encoding: "utf8" });
+  const provide = (status = 0) => spawnSync("/bin/bash", ["-c", 'uname() { printf "Darwin\\n"; }; xcode-select() { printf "%s\\n" "$MOCK_XCODE"; return "$MOCK_XCODE_STATUS"; }; source "$1"; provide_git', "bash", join(root, "evals/lib/fixture.sh")], { env: { ...env, MOCK_XCODE_STATUS: String(status) }, encoding: "utf8" });
   return { home, env, provide };
 }
 
@@ -51,8 +51,27 @@ test("eval Git preparation does not overwrite an existing executable", () => {
   const { home, provide } = setup("home", "Xcode");
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   const path = join(home, ".local/bin/git");
-  writeFileSync(path, "existing executable\n");
+  const bytes = Buffer.from([0, 255, 10, 42]);
+  writeFileSync(path, bytes);
   const result = provide();
   assert.notEqual(result.status, 0);
-  assert.equal(readFileSync(path, "utf8"), "existing executable\n");
+  assert.deepEqual(readFileSync(path), bytes);
+});
+
+test("eval Git retry makes a complete but non-executable wrapper executable", () => {
+  const { home, env, provide } = setup("home", "Xcode");
+  assert.equal(provide().status, 0);
+  const path = join(home, ".local/bin/git");
+  chmodSync(path, 0o600);
+  assert.equal(provide().status, 0);
+  const result = spawnSync(path, ["--version"], { env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.error?.message || result.stderr);
+  assert.equal(result.stdout, "fixture git: --version\n");
+});
+
+test("eval Git preparation fails when Xcode discovery fails", () => {
+  const { home, provide } = setup("home", "Xcode");
+  assert.notEqual(provide(1).status, 0);
+  assert.equal(existsSync(join(home, ".local/bin/git")), false);
+  assert.equal(existsSync(join(home, ".zshenv")), false);
 });
