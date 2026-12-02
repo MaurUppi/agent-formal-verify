@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import UTC, datetime
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -49,7 +49,7 @@ def prepare():
                 shutil.copytree(directory, stage / directory.name)
         (tools / "provenance.json").write_text(json.dumps({
             "source": str(source), "version": Tlc.version, "sha256": Tlc.sha256,
-            "prepared_at": datetime.now(UTC).isoformat(),
+            "prepared_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }, indent=2) + "\n")
     except Exception:
         shutil.rmtree(stage)
