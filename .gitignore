@@ -2,3 +2,4 @@
 .agents/skills/
 skills/formal-verify/examples/lean-template/.lake/
 evals/results/
+evals-tlc.*/

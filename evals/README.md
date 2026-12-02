@@ -30,9 +30,41 @@ Supported forms include a bare, relative, absolute or quoted helper path, an opt
 simple environment assignments and a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes
 and redirects are not credited. Reading a previous run's output with `cat` cannot satisfy the criterion.
 
+Mutation replay uses a regex over the full trace, bounded to one successful tool-result string with one
+mutation summary. The prompt requires a separate Bash call for each mutation-runner invocation. Detection from
+one result cannot combine with another result's summary, and a result with multiple summaries earns no credit.
+The grader accepts either JSON key order and tests long traces with the evidence in the middle. It relies on
+the execution contract: it cannot prove that fabricated output came from a checker rather than an echo.
+The result must match the ID of a Bash call that invokes `mutate.py` directly. Supported forms include a bare,
+relative, absolute or quoted helper path, an optional Python 3 interpreter, simple environment assignments and
+a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes and redirects are not credited.
+Reading a previous run's output with `cat` cannot satisfy the criterion.
+
 ## Run
 
 Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.
+
+For TLC installed through `TLC_CACHE` or `TLC_JAR`, prepare a fresh eval directory before running the suite.
+Claude Code removes those variables from the scaffold environment, so exporting them alone is insufficient.
+Ensure that `java` on `PATH` runs the installed JDK; the scaffold inherits `PATH`.
+From the repository root, with your setup variables still exported:
+
+```shell
+eval_dir=$(python3 -I evals/lib/tlc-fixture.py prepare)
+env -u TLC_JAR -u TLC_CACHE claude plugin eval . --eval-dir "$eval_dir" --scaffold --allow-tools Bash Write Edit --runs 1 --no-publish
+```
+
+Preparation selects `TLC_JAR` first, then `TLC_CACHE`, then the default home cache. It copies the JAR and the
+current cases into a new ignored `evals-tlc.*` directory and records the source path, version, SHA256 and time
+in `.tools/tla/provenance.json`. It does not change your installed checker or the ordinary `evals/` suite.
+Prepare again after editing a case or changing your installation; each invocation creates a new snapshot.
+Results stay inside that snapshot's `results/` directory. Keep it while reviewing results, then delete the
+snapshot when finished.
+
+These fixed eval fixtures require the pinned TLC release, including when selected with `TLC_JAR`. Setup can
+trust other explicitly supplied JARs, but eval preparation rejects them with a checksum error. The scaffold
+checks the copied JAR again and installs it under the run home's default cache, so the isolated run needs no
+path back to your installation. Direct scaffold calls also respect `TLC_JAR` and `TLC_CACHE` when present.
 
 From the repository root:
 
