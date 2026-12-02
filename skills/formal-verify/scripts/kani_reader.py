@@ -560,7 +560,7 @@ def kani_surface(path, reader):
     for function in functions:
         nested = any(other.body < function.start < other.end for other in functions)
         if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            spans.append((function.body, f"body {function.name}", body(function, function.keyword)))
+            spans.append((function.body, f"body {function.name}", body(function, function.start)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1

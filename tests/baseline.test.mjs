@@ -1013,6 +1013,16 @@ test("a narrower Kani helper return type changes the baseline even when its body
   assertUnchanged(recordedThenEdited(setup, "rust", rust("input() -> u16", "input( ) /* result */ -> u16")), "rust");
 });
 
+test("turning a Kani assertion helper into an unpolled async function changes the baseline", () => {
+  const source = `mod proofs {
+    fn validate(x: u8) { assert!(x < 128); }
+    #[kani::proof] fn checked() { validate(kani::any()); kani::cover!(true); }
+  }`;
+  const changed = recordedThenEdited((files) => writeFileSync(files.rust, source), "rust",
+    rust("fn validate(", "async fn validate("));
+  assertChanged(changed, "rust", "changed body proofs::validate", "async fn validate");
+});
+
 test("a narrowed input or assumption helper beside a Kani harness is changed", () => {
   assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed body proofs::inputs");
   const bounded = (files) => {
