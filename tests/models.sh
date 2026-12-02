@@ -6,8 +6,15 @@
 # Needs the tools that setup.sh prepares; see
 # skills/formal-verify/references/setup.md.
 #
-# Usage: models.sh
+# Usage: models.sh [--without-lean-mutations]
+# CI runs tests/lean-mutations.sh in a job of its own and passes
+# --without-lean-mutations here, so the two halves run in parallel.
 set -euo pipefail
+case "$*" in
+  "") lean_mutations=1 ;;
+  --without-lean-mutations) lean_mutations= ;;
+  *) echo "Usage: models.sh [--without-lean-mutations]" >&2; exit 2 ;;
+esac
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 scripts=$ROOT/skills/formal-verify/scripts
 examples=$ROOT/skills/formal-verify/examples
@@ -30,7 +37,7 @@ grep -q '^WITNESS checked BoundedQueue.claim_keeps_invariant$' "$work/vectors.ou
 grep -q '^WITNESS checked BoundedQueue.consume_keeps_invariant$' "$work/vectors.out"
 grep -q '^PASS .* kernel replay passed, 2 witnesses checked, 0 absent, 0 unavailable, 1 properties without hypotheses$' "$work/vectors.out"
 python3 "$scripts/mutate.py" "$work/lean/Model/BoundedQueue.mutations"
-bash "$ROOT/tests/lean-mutations.sh"
+if [ -n "$lean_mutations" ]; then bash "$ROOT/tests/lean-mutations.sh"; fi
 
 # Sets p to a fresh copy of the checked project, build included, so that no
 # scenario sees another's edits.

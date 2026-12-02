@@ -1089,6 +1089,21 @@ test("a helper beside a harness in a function-local module is recorded", () => {
     "changed body outer::proofs::input");
 });
 
+test("an added proof cannot replace a function used by a recorded harness", () => {
+  const source = `fn validate() { assert!(false); }
+mod proofs {
+    use super::*;
+    #[kani::proof]
+    fn bounded() { let _label = "unused"; let check = validate; check(); kani::cover!(true); }
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  const add = (name) => rust("    use super::*;",
+    `    use super::*;\n    #[kani::proof]\n    fn ${name}() { kani::cover!(true); }`);
+  assertChanged(recordedThenEdited(setup, "rust", add("r#validate")), "rust", "added body proofs::r#validate");
+  assertUnchanged(recordedThenEdited(setup, "rust", add("unused")), "rust");
+});
+
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
@@ -1507,4 +1522,31 @@ test("an unknown extension and a missing record file are usage errors", () => {
   assert.equal(missing.status, 2);
   assert.ok(missing.stdout.includes("does not exist"));
   assert.equal(baseline(files.dir, "frobnicate").status, 2);
+});
+
+test("a Rust helper body starts after const arguments and braced type macros in its signature", () => {
+  const prefix = [
+    "struct Token<const N: usize> { ok: bool }",
+    "trait Limit<const N: usize> {}",
+    "impl Limit<2> for () {}",
+    "macro_rules! token { () => { Token<2> }; }",
+    "#[cfg(kani)] mod proofs { use super::*;",
+  ].join("\n");
+  for (const signature of [
+    "fn input() -> Token<{ 1 + 1 }>",
+    "fn input() -> Token<2> where (): Limit<{ 1 + 1 }>,",
+    "fn input() -> token!{}",
+  ]) {
+    const setup = ({ rust: path }) => writeFileSync(path,
+      prefix + "\n" + signature + " { Token { ok: true } }\n#[kani::proof] fn run() { assert!(input().ok); } }\n");
+    assertChanged(recordedThenEdited(setup, "rust", rust("Token { ok: true }", "Token { ok: false }")),
+      "rust", "changed body proofs::input");
+  }
+});
+
+test("a never-returning Rust helper's block is recorded", () => {
+  const setup = ({ rust: path }) => writeFileSync(path,
+    "#[cfg(kani)] mod proofs { fn stop() -> ! { panic!(\"stop\") } #[kani::proof] fn run() { kani::cover!(true); } }\n");
+  assertChanged(recordedThenEdited(setup, "rust", rust('panic!("stop")', "loop {}")),
+    "rust", "changed body proofs::stop");
 });

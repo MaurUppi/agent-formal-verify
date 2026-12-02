@@ -2,3 +2,5 @@
 .agents/skills/
 skills/formal-verify/examples/lean-template/.lake/
 __pycache__/
+evals/results/
+evals-tlc.*/
