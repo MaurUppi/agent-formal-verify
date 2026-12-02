@@ -59,6 +59,7 @@ import runner
 import tlc
 from kani_reader import KANI_KEY, RouteReader, compiled_problems, kani_surface
 from lean_records import read_record as read_lean_record
+from rust_source import normalized
 from surface import STRING, Surface, collapse
 
 FORMAT = 2
@@ -328,6 +329,20 @@ def may_omit_generator_types(entry):
     return not entry.get("generator_types") and any(key.startswith("assume ") for key in entry["surface"])
 
 
+def compact_kani_record(surface, current):
+    """Earlier records kept spaces between punctuation even where Rust reads two separate operators."""
+    compact = {}
+    for name, value in surface.items():
+        if name not in current and (item := KANI_KEY.fullmatch(name)) and "<" in item[2]:
+            name = item[1] + normalized(item[2]) + (item[3] or "")
+        if name.startswith("body ") and value != current.get(name):
+            value = normalized(value)
+        if name in compact:
+            raise ValueError(f"operator spacing merges recorded items named {name}; review them and record the file again")
+        compact[name] = value
+    return compact
+
+
 class KaniKind:
     """Record, compare and move the harnesses, assumptions, covers and stubs of a Kani file, checked against what Kani compiles."""
 
@@ -356,10 +371,11 @@ class KaniKind:
 
     def changes(self, entry, path):
         surface = kani_surface(path, self.reader)
-        lines = differences(entry["surface"], surface, ("assume", "stub"))
+        recorded_surface = compact_kani_record(entry["surface"], surface)
+        lines = differences(recorded_surface, surface, ("assume", "stub"))
         # An added function or method can shadow one that a glob import such as `use super::*;` brings in, so a
         # harness calls it with no edit to a recorded body. An added harness's own body is allowed with it.
-        lines += [f"  added {name}" for name in surface if name.startswith("body ") and name not in entry["surface"]
+        lines += [f"  added {name}" for name in surface if name.startswith("body ") and name not in recorded_surface
                   and "harness " + name.removeprefix("body ") not in surface]
         if may_omit_generator_types(entry):
             lines.insert(0, "  previous baseline stored assumptions without distinguishing any_where input types; review the original assumptions and record this file again")

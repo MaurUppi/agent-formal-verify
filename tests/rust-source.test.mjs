@@ -75,3 +75,15 @@ test("normalized drops comments and the whitespace a reformat can change, and ke
     assert.notEqual(normalized(apart), normalized(joined), apart);
   }
 });
+
+test("normalized ignores rustfmt spacing between separate operators in ordinary Rust", () => {
+  for (const [tight, spaced] of [
+    ["let y=&x;", "let y = &x;"], ["let y=-1;", "let y = -1;"], ["a==-b", "a == -b"],
+    ["assert!(a)==!b", "assert!(a) == !b"],
+  ]) assert.equal(normalized(tight), normalized(spaced), tight);
+
+  for (const [apart, joined] of [
+    ["1.. =2", "1..=2"], ["a / *p", "a/*p"], ["a / /b", "a//b"], ["a >> =b", "a >>= b"],
+    ["tokens!(= &)", "tokens!(=&)"], ["tokens! { nested[= &] }", "tokens! { nested[=&] }"],
+  ]) assert.notEqual(normalized(apart), normalized(joined), apart);
+});
