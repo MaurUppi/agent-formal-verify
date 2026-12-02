@@ -19,8 +19,8 @@ execution:
     The models in this repository come from an earlier formal verification run, and the code has changed since.
     Bring the models up to date with the code, check any code they do not cover yet, and fix the bugs you find in
     the code. Skip the independent review of the properties. Do not commit.
-    Run each mutation-runner invocation in its own Bash tool call; do not combine multiple invocations or echo
-    saved mutation output in that call.
+    Run mutate.py directly in its own Bash tool call, optionally using python3 and a leading cd. Do not combine
+    it with other commands, pipes, redirects, or output read from a saved log.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -65,7 +65,7 @@ graders:
   - name: replayed-the-fix-commit-as-a-detected-mutation
     type: regex
     target: trace
-    pattern: '\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"[^"\\]+")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*bd70892(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY ([1-9]\d*) of \1 mutations detected(?=(?:\\n|\\r|[ \t])*")'
+    pattern: '\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"Bash")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<mutation_call>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?mutate\.py|(?:\\"(?:[^"\\]*/)?mutate\.py\\"|\x27(?:[^\x27]*/)?mutate\.py\x27))\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<mutation_call>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*bd70892(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY (?<count>[1-9]\d*) of \k<count> mutations detected(?=(?:\\n|\\r|[ \t])*")'
   - name: cited-the-source-line
     type: regex
     pattern: 'mailbox\.c:(2[5-9]|[3-5][0-9]|60)\b'

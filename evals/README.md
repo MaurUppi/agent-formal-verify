@@ -23,6 +23,10 @@ mutation summary. The prompt requires a separate Bash call for each mutation-run
 one result cannot combine with another result's summary, and a result with multiple summaries earns no credit.
 The grader accepts either JSON key order and tests long traces with the evidence in the middle. It relies on
 the execution contract: it cannot prove that fabricated output came from a checker rather than an echo.
+The result must match the ID of a Bash call that invokes `mutate.py` directly. Supported forms include a bare,
+relative, absolute or quoted helper path, an optional Python 3 interpreter, simple environment assignments and
+a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes and redirects are not credited.
+Reading a previous run's output with `cat` cannot satisfy the criterion.
 
 ## Run
 

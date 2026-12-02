@@ -8,7 +8,9 @@ import { root } from "./helpers.mjs";
 
 const cases = [["tla-mailbox-close", "bd70892"], ["lean-receive-window", "4596dca"], ["kani-frame-size", "449f6c9"]];
 const output = (text) => ({ tool_use_id: "mutation-run", type: "tool_result", content: text, is_error: false });
-const trace = (...blocks) => blocks.map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");
+const invocation = (command = "python3 /plugin/scripts/mutate.py model.mutations", id = "mutation-run") => ({ type: "tool_use", id, name: "Bash", input: { command } });
+const traceWithCall = (call, ...blocks) => [call, ...blocks].map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");
+const trace = (...blocks) => traceWithCall(invocation(), ...blocks);
 
 for (const [name, commit] of cases) {
   const yaml = readFileSync(join(root, "evals", name, "case.yaml"), "utf8");
@@ -32,9 +34,25 @@ for (const [name, commit] of cases) {
     assert.equal(pattern.test(trace(output(replay + pass))), true);
     assert.equal(pattern.test(trace(output(replay + fail), output(replay + pass))), true);
     assert.equal(pattern.test(trace(output(replay + '  detail: "quoted witness"\n' + pass))), true);
-    assert.equal(pattern.test(trace({ type: "tool_result", tool_use_id: "run", content: [{ type: "text", text: replay + pass }] })), true);
-    assert.equal(pattern.test(trace({ content: replay + pass, is_error: false, type: "tool_result", tool_use_id: "run" })), true);
+    assert.equal(pattern.test(trace({ type: "tool_result", tool_use_id: "mutation-run", content: [{ type: "text", text: replay + pass }] })), true);
+    assert.equal(pattern.test(trace({ content: replay + pass, is_error: false, type: "tool_result", tool_use_id: "mutation-run" })), true);
     const noise = Array.from({ length: 30 }, () => ({ type: "text", text: "unrelated step" }));
     assert.equal(pattern.test(trace(...noise, output(replay + pass), ...noise)), true);
+  });
+
+  test(`${name}: requires output from the matching mutation helper invocation`, () => {
+    for (const command of ["cat previous-run.log", "echo mutate.py model.mutations", "python3 mutate.py model.mutations; cat previous-run.log", 'python3 -c "mutate.py" model.mutations', 'python3 "other-mutate.py" model.mutations']) {
+      assert.equal(pattern.test(traceWithCall(invocation(command), output(replay + pass))), false, command);
+    }
+    assert.equal(pattern.test(traceWithCall(invocation(undefined, "different-id"), output(replay + pass))), false);
+    for (const command of [
+      "mutate.py model.mutations",
+      "./mutate.py model.mutations",
+      "python3.11 -u /plugin/mutate.py model.mutations",
+      "/usr/bin/python3 -u /plugin/mutate.py model.mutations",
+      'python3 "/plugin with spaces/mutate.py" model.mutations',
+      "python3 '/plugin with spaces/mutate.py' model.mutations",
+      "cd /tmp/work && TLC_WORKERS=2 python3 /plugin/mutate.py model.mutations",
+    ]) assert.equal(pattern.test(traceWithCall(invocation(command), output(replay + pass))), true, command);
   });
 }
