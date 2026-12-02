@@ -33,7 +33,7 @@ RUST_ITEM = re.compile(r"\b(fn|mod)\s+((?:r#)?\w+)\b|\b(impl|trait)\b")
 INCLUDE = re.compile(r"\binclude\s*!$")
 
 
-def rust_functions(mask):
+def rust_functions(source):
     """Locate free functions, methods in `impl` and trait blocks outside function bodies, inline modules, out-of-line
     `mod name;` declarations and `include!(...)` items outside function bodies and those blocks; leave macro and
     other item bodies opaque, and return the `impl` and trait blocks apart.
@@ -41,6 +41,7 @@ def rust_functions(mask):
     A method's name puts its block's header between angle brackets, such as `proofs::<impl kani::Arbitrary for
     State>::any`. A declaration's or an include's body is its `;`.
     """
+    mask = source.without_comments_or_strings
     functions, modules, opaque, declarations, includes, blocks, counts = [], [], [], [], [], [], {}
 
     def add_include(boundary, header, stop, in_body):
@@ -76,7 +77,7 @@ def rust_functions(mask):
                         continue
                     # A block's items are no module's items, so an include! or mod in it is no route.
                     blocks.append((i, stop))
-                    walk(i + 1, stop - 1, (*namespace, f"<{normalized(mask[item[2]:i])}>"), in_body=True, in_block=True)
+                    walk(i + 1, stop - 1, (*namespace, f"<{normalized(source.uncommented[item[2]:i])}>"), in_body=True, in_block=True)
                 elif item and not macro:
                     kind, name, keyword = item
                     qualified = (*namespace, name)
@@ -264,7 +265,7 @@ HIDDEN_ROUTE = re.compile(r"\bmod\s+(?:\$\w+|(?:r#)?\w+)\s*;|\binclude\s*!\s*[(\
 def parse_rust(path):
     source = rust_masks(path.read_text(encoding="utf-8"))
     mask = source.without_comments_or_strings
-    functions, modules, opaque, declarations, includes, blocks = rust_functions(mask)
+    functions, modules, opaque, declarations, includes, blocks = rust_functions(source)
     hidden = {}
     for start, end in opaque + blocks + [(function.body, function.end) for function in functions]:
         for match in HIDDEN_ROUTE.finditer(mask, start, end):
@@ -517,7 +518,7 @@ def kani_surface(path, reader):
     text, mask = source.uncommented, source.without_comments_or_strings
     if renaming := RENAMING_IMPORT.search(mask):
         raise ValueError(f"{path}: '{collapse(renaming[0])}' brings a Kani assumption, cover, stub, harness or harness attribute in under another name; write each as kani::<name> so the record can read it")
-    functions, modules, opaque, *_ = rust_functions(mask)
+    functions, modules, opaque, *_ = rust_functions(source)
     declared = route_label(path, reader.routes(path))
     unread = unread_label(path, reader.unread(path))
 
@@ -578,10 +579,13 @@ def kani_surface(path, reader):
     # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
+    recorded_end = 0
     for function in functions:
-        nested = any(other.body < function.start < other.end for other in functions)
-        if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            spans.append((function.body, f"body {function.name}", body(function, function.start)))
+        if function.start >= recorded_end and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
+            # Functions arrive in source order. A recorded outer body already includes its local items.
+            recorded_end = function.end
+            if function not in harnesses:
+                spans.append((function.body, f"body {function.name}", body(function, function.start)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
