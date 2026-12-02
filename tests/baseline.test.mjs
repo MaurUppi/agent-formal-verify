@@ -1134,8 +1134,8 @@ test("rustfmt spacing between assignment and borrow compares unchanged with olde
   assertUnchanged(compared(files), "rust");
   rewriteStatements(files.record, (record) => {
     const surface = record.models[files.rust].surface;
-    const key = "body proofs::claim_keeps_invariant";
-    surface[key] = surface[key].replace("borrowed=&after", "borrowed= &after");
+    const item = "body proofs::claim_keeps_invariant";
+    surface[item] = surface[item].replace("borrowed=&after", "borrowed= &after");
   });
   assertUnchanged(compared(files), "rust");
 });
@@ -1151,11 +1151,11 @@ test("old method names with a spaced reference type still match their Kani bodie
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   rewriteStatements(files.record, (record) => {
     const surface = record.models[files.rust].surface;
-    const keys = Object.keys(surface).filter((key) => key.includes("From<&Input>"));
-    assert.equal(keys.length, 2);
-    for (const key of keys) {
-      surface[key.replace("From<&Input>", "From< &Input>")] = surface[key];
-      delete surface[key];
+    const methods = Object.keys(surface).filter((item) => item.includes("From<&Input>"));
+    assert.equal(methods.length, 2);
+    for (const item of methods) {
+      surface[item.replace("From<&Input>", "From< &Input>")] = surface[item];
+      delete surface[item];
     }
   });
   assertUnchanged(compared(files), "rust");
