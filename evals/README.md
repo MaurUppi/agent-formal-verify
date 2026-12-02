@@ -18,6 +18,12 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
+Baseline ordering has two checks. A regex rejects successful `Edit` or `Write` calls on the model before its
+baseline record in the standard tool trace. A trace-focused LLM grader checks the first actual model change,
+including shell edits, path aliases and failed tool calls. The LLM check requires both the record and a later
+edit, and fails when the trace does not establish their order. The regex regression tests run without an agent
+session; they do not test the LLM judge's accuracy.
+
 ## Run
 
 Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.

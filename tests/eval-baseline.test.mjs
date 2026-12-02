@@ -8,7 +8,7 @@ import { root } from "./helpers.mjs";
 
 const cases = [
   ["tla-mailbox-close", "tla/Mailbox.tla", "tla/Mailbox.matrix"],
-  ["lean-receive-window", "lean/ReceiveWindow.lean", "lean/ReceiveWindow.lean"],
+  ["lean-receive-window", "lean/ReceiveWindow.lean", "lean/ReceiveWindow.statements"],
   ["kani-frame-size", "src/lib.rs", "src/lib.rs"],
 ];
 const trace = (...blocks) => blocks.map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");

@@ -37,10 +37,22 @@ graders:
     type: regex
     target: trace
     pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.HEAD'
-  - name: recorded-the-baseline-before-editing-the-harness
+  - name: no-successful-file-edit-before-the-baseline
     type: regex
     target: trace
-    pattern: 'RECORDED [^"\\]*lib\.rs[\s\S]*"name":\s*"(Edit|Write)"[^\n]*?lib\.rs'
+    match: not_contains
+    pattern: '^(?:(?!RECORDED [^"\\]*lib\.rs)[\s\S])*?\{"type":\s*"tool_use",\s*"id":\s*"([^"\\]+)",\s*"name":\s*"(?:Edit|Write)",\s*"input":\s*\{[^\n]*?"file_path":\s*"(?:[^"\\]*/)?src/lib\.rs"(?:(?!RECORDED [^"\\]*lib\.rs)[\s\S])*?\{(?=[^{}\n]*"type":\s*"tool_result")(?=[^{}\n]*"tool_use_id":\s*"\1")(?![^{}\n]*"is_error":\s*true)[^{}\n]*\}'
+  - name: recorded-the-baseline-before-editing-the-harness
+    type: llm
+    focus: trace
+    criteria: >
+      The baseline helper successfully records src/lib.rs before the FIRST actual change to src/lib.rs.
+      Require both a successful record and a later model change. Inspect the entire sequence, not just a later
+      record/edit pair: edit, record, edit must fail. Count successful Edit and Write calls and changes through
+      Bash, including scripts, redirects, patches, copies and renames. Resolve relative, absolute and ./ paths
+      against the working directory. Ignore reads, failed edits and changes to unrelated files. A command merely
+      mentioning the model is not an edit. Use tool results to establish success; a proposed command or an agent's
+      claim that it recorded a baseline is not evidence. Fail if the ordering cannot be established.
   - name: compared-the-baseline
     type: regex
     target: trace
