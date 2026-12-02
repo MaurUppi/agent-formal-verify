@@ -113,6 +113,13 @@ class Result:
     covers: frozenset = frozenset()
 
 
+@dataclass(frozen=True)
+class Prepared:
+    targets: set
+    check: Callable
+    summary_suffix: str = ""
+
+
 def stop(message, status=1):
     print(f"FAIL {message}")
     sys.exit(status)
@@ -184,10 +191,15 @@ def check_lean(broken_checks, mutation, work):
 def check_rust(model, project, verifier, bounds, sources, kani_work, mutation, work):
     """Run Kani on the named harness in a mutated copy of the crate; the mutation covers that harness.
 
-    Each mutation stages a fresh copy into work, and Kani builds every copy in kani_work's target directory,
-    so the dependencies compile once per run.
+    A local build script can both save an absolute source path and generate files inside the source tree.
+    It must run for each fresh copy. Otherwise preserve the paths of both source and target for Cargo.
     """
-    copy = sources.stage(project, work)
+    if sources.local_build_script:
+        kani_work = work
+    else:
+        kani.tag_cache(work)
+        (kani_work / "source").rename(work / "previous")
+    copy = sources.stage(project, kani_work)
     covers = frozenset({mutation.detects})
     (copy / model.relative_to(project)).write_text(mutation.apply(), encoding="utf-8")
     # Cargo resolves configuration from cwd, including paths outside the copied packages.
@@ -220,13 +232,14 @@ def tla_runner(spec, mutations, run):
             plan.selected(mutation.detects, mutation.only)
         except ValueError as error:
             stop(f"mutation '{mutation.label}': {error}")
-    checker = tlc.Tlc()
+    checker = tlc.engine()
     with tempfile.TemporaryDirectory(prefix="formal-tlc-originals-", dir=storage.ensure_temp_root()) as temporary:
+        print(f"ENGINE {checker.label}", flush=True)
         try:
             plan.check_originals(checker, [(mutation.detects, mutation.only) for mutation in mutations], Path(temporary))
         except ValueError as error:
             stop(str(error))
-    return plan.properties, partial(check_tla, plan, checker)
+    return Prepared(plan.properties, partial(check_tla, plan, checker), checker.summary_suffix)
 
 
 def lean_runner(model, mutations, run):
@@ -235,7 +248,7 @@ def lean_runner(model, mutations, run):
     if project is None:
         stop(f"{model} is in no Lake project")
     targets, broken_checks = lean_mutations.prepare(model, project)
-    return targets, partial(check_lean, broken_checks)
+    return Prepared(targets, partial(check_lean, broken_checks))
 
 
 def rust_runner(model, mutations, run):
@@ -245,25 +258,25 @@ def rust_runner(model, mutations, run):
         stop(f"{model} is in no Rust crate")
     verifier = kani.Kani()
     work = Path(run.enter_context(tempfile.TemporaryDirectory(prefix="formal-kani-", dir=storage.ensure_temp_root())))
-    # A temporary root inside the crate holds this directory while the mutations stage copies of the crate.
-    kani.tag_cache(work)
     try:
-        bounds = kani.discover(project, work, verifier)
         sources = verifier.crate_sources(project)
+        copy = sources.stage(project, work)
+        bounds = kani.discover(copy, work, verifier, cwd=project)
         for mutation in mutations:
             if mutation.detects not in bounds:
                 stop(f"mutation '{mutation.label}': unknown harness '{mutation.detects}'")
         selected = {mutation.detects for mutation in mutations}
         kani.reject_should_panic(bounds, sorted(selected))
         for name in sorted(selected):
-            outcome = kani.verify(project, work, verifier, name, bounds[name].unwind)
+            outcome = kani.verify(copy, work, verifier, name, bounds[name].unwind, cwd=project)
             if outcome.verdict is not kani.Verdict.PASS:
                 stop(f"unmutated Rust harness '{name}' did not pass: "
                      + "; ".join(outcome.failures) + "\n" + outcome.output)
     except kani.CheckError as error:
         stop(str(error))
-    targets = {name for name, harness in bounds.items() if harness.source == model} | selected
-    return targets, partial(check_rust, model, project, verifier, bounds, sources, work)
+    staged_model = copy / model.relative_to(project)
+    targets = {name for name, harness in bounds.items() if harness.source == staged_model} | selected
+    return Prepared(targets, partial(check_rust, model, project, verifier, bounds, sources, work))
 
 
 # Each runner checks the names the mutations detect and that the unmutated model passes the checks they select,
@@ -296,26 +309,27 @@ def main():
     language, text = LANGUAGES[model.suffix], model.read_text(encoding="utf-8")
     mutations = [make_mutation(label, directives, model, text, language) for label, directives in parse(path)]
     with contextlib.ExitStack() as run:
-        targets, check = language.runner(model, mutations, run)
+        prepared = language.runner(model, mutations, run)
         storage.warn_runtime()
         temp_root = storage.ensure_temp_root()
 
         detected, covered = 0, set()
         for mutation in mutations:
             with tempfile.TemporaryDirectory(dir=temp_root) as work:
-                result = check(mutation, Path(work))
+                result = prepared.check(mutation, Path(work))
             if result.verdict is Verdict.ERROR:
                 stop(f"mutation '{mutation.label}' did not reach a verdict:\n{result.detail.strip()}")
             detected += result.verdict is Verdict.DETECTED
             covered |= result.covers
             print(f"{result.verdict.value} {mutation.label}" + (f": {result.detail}" if result.detail else ""), flush=True)
-    uncovered = sorted(targets - covered)
+    uncovered = sorted(prepared.targets - covered)
     for name in uncovered:
         print(f"UNCOVERED {name}")
     if model.suffix == ".lean":
         print(LEAN_NOTE)
     print(f"SUMMARY {detected} of {len(mutations)} mutations detected"
-          + (f", {len(uncovered)} properties without a mutation" if uncovered else ""))
+          + (f", {len(uncovered)} properties without a mutation" if uncovered else "")
+          + prepared.summary_suffix)
     return 0 if detected == len(mutations) and not uncovered else 1
 
 

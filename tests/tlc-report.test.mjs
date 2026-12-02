@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "n
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import vm from "node:vm";
-import { excludes, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
+import { excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -435,6 +435,7 @@ test("tlc-matrix.sh writes HTML report for mixed PASS, FAIL, and reach WITNESS w
   assert.equal(withReport.stdout, without.stdout);
   assert.ok(existsSync(reportPath), "expected HTML report file to be created");
   const html = readFileSync(reportPath, "utf8");
+  includes(html, "<span>Engine: <code>TLC 2.19 (custom JAR)</code></span>");
   includes(html, "checks.matrix");
   includes(html, "<td>One</td><td>ok</td>");
   includes(html, "4 distinct states found");
@@ -717,7 +718,8 @@ test("tlc-matrix.sh exits 3 when the report cannot be written after passing runs
     });
     assert.equal(res.status, status, res.stdout + res.stderr);
     const lines = res.stdout.trimEnd().split("\n");
-    includes(lines[0], outcome);
+    assert.equal(lines[0], "ENGINE TLC 2.19 (custom JAR)");
+    includes(lines[1], outcome);
     includes(lines.at(-2), "SUMMARY ");
     assert.match(lines.at(-1), /^UNAVAILABLE TLC_HTML_REPORT='[^']+report\.html' could not be written: .+; set it to a file in an existing directory/);
     excludes(res.stderr, "Traceback");
@@ -975,4 +977,37 @@ test("tlc_report inline script renderStep updates counter, header, diff, snapsho
   assert.deepEqual(rowTexts(diffBodyEl), [["No variable changes in this step."]]);
   assert.deepEqual(rowTexts(snapBodyEl), [["x", "1"], ["y", "10"]]);
   assert.deepEqual(traceNodes.map((n) => n.selected), [false, false, true]);
+});
+
+test("tlc-matrix.sh with TLC_ENGINE=everystate records engine metadata and parameterized action names in HTML reports", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n====\n");
+  writeFileSync(join(dir, "One.matrix"), "spec One.tla\ncheck INVARIANTS Small\nrun n=1 | N=1\n");
+  const reportPath = join(dir, "report.html");
+  const es = fakeEverystate(dir, [
+    'cat <<\'LOG\'',
+    'Error: Invariant Small is violated.',
+    'Error: The behavior up to this point is:',
+    'State 1: <Initial predicate>',
+    '/\\ x = 0',
+    'State 2: <Claim("w1") line 10, col 1 to line 12, col 5 of module One>',
+    '/\\ x = 1',
+    'LOG',
+    'exit 12',
+  ].join("\n"));
+  const res = run(dir, "tlc-matrix.sh", [join(dir, "One.matrix")], {
+    TLC_ENGINE: "everystate",
+    EVERYSTATE: es,
+    JAVA: join(dir, "no-such-java"),
+    TLC_HTML_REPORT: reportPath,
+  });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  includes(res.stdout, '--- state 2: Claim("w1")');
+  includes(res.stdout, "SUMMARY 0 of 1 runs passed, 0 distinct states in total (everystate 0.4.6)");
+  const doc = readFileSync(reportPath, "utf8");
+  includes(doc, "<title>everystate Report — One.matrix</title>");
+  includes(doc, "<h1>everystate Matrix Report: One.matrix</h1>");
+  includes(doc, "<span>Engine: <code>everystate 0.4.6</code></span>");
+  includes(doc, 'Claim(&quot;w1&quot;)');
+  includes(doc, "Claim(#34;w1#34;)");
 });

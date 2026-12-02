@@ -241,14 +241,18 @@ test("long Kani runs report their elapsed time on stderr without changing stdout
     `sys.argv = ['kani.py', 'check', ${JSON.stringify(dir)}]`,
     "sys.exit(kani.main())",
   ].join("; ");
-  const result = spawnSync("python3", ["-B", "-c", script], {
+  const options = {
     encoding: "utf8",
     env: { ...process.env, KANI_HOME: join(dir, "kani"), TASK_TRACE: join(dir, "calls") },
-  });
+  };
+  const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   for (const label of ["discovery", name]) assert.match(result.stderr, new RegExp(`^\\[kani\\] ${label}: \\d+s elapsed$`, "m"));
   assert.equal(result.stdout, quick.stdout);
   excludes(quick.stderr, "elapsed");
+  const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
+  assert.equal(silent.status, 0, silent.stdout);
+  assert.equal(silent.stdout, quick.stdout);
 });
 
 test("Kani keeps rustup toolchain libraries a parent cargo exports away from the bundled toolchain", () => {
@@ -334,11 +338,35 @@ test("Rust mutations build each staged copy in one target directory, which the r
   const targets = new Set(runs.map((args) => option(args, "--target-dir")));
   assert.equal(targets.size, 1, calls(dir));
   assert.ok([...targets][0].startsWith(realpathSync(tmp)), [...targets][0]);
-  const [first, second] = runs.slice(2).map((args) => option(args, "--manifest-path"));
-  assert.notEqual(first, second);
-  assert.ok(![first, second].includes(join(dir, "Cargo.toml")), calls(dir));
+  const manifests = new Set(runs.map((args) => option(args, "--manifest-path")));
+  assert.equal(manifests.size, 1, calls(dir));
+  assert.ok([...manifests][0].startsWith(realpathSync(tmp)), calls(dir));
   assert.deepEqual(readdirSync(tmp), []);
 });
+
+for (const local of [true, false]) {
+  test(`Rust mutations ${local ? "isolate a path dependency's" : "cache a registry dependency's"} custom build target`, () => {
+    const { dir, name } = kaniFixture("failure");
+    const dep = join(dir, "dependency");
+    mkdirSync(dep);
+    writeFileSync(join(dep, "Cargo.toml"), '[package]\nname="dep"\nversion="0.1.0"\nbuild="codegen.rs"\n');
+    const mutations = rustMutation(dir, name);
+    writeJson(join(dir, "driver.json"), {
+      version: KANI, harnesses: { [name]: 3 },
+      cargoMetadata: {
+        version: 1, workspace_root: dir, target_directory: join(dir, "target"), packages: [
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(dir, "Cargo.toml"), dependencies: [] },
+          { source: local ? null : "registry+https://example.invalid", targets: [{ kind: ["custom-build"] }],
+            manifest_path: join(dep, "Cargo.toml"), dependencies: [] },
+        ],
+      },
+    });
+    const result = runKani(dir, "mutate.py", [mutations]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const targets = [...calls(dir).matchAll(/--target-dir (\S+)/g)].map((match) => match[1]);
+    assert.equal(new Set(targets).size, local ? 2 : 1, calls(dir));
+  });
+}
 
 test("SIGTERM during a Rust mutation removes the shared target directory", async () => {
   const { dir, name } = kaniFixture("failure");
@@ -409,9 +437,9 @@ for (const workspace of [false, true]) {
       cargoMetadata: {
         version: 1, workspace_root: workspace ? root : crate, target_directory: join(crate, "custom-output"),
         packages: [
-          { source: null, manifest_path: join(crate, "Cargo.toml"), dependencies: [{ path: join(root, "logic") }] },
-          { source: null, manifest_path: join(root, "logic/Cargo.toml"), dependencies: [{ path: shared }] },
-          { source: null, manifest_path: join(shared, "Cargo.toml"), dependencies: [] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(crate, "Cargo.toml"), dependencies: [{ path: join(root, "logic") }] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(root, "logic/Cargo.toml"), dependencies: [{ path: shared }] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(shared, "Cargo.toml"), dependencies: [] },
         ],
       },
       excludedCrateFiles: ["custom-output/stale", "target/debug/stale"],

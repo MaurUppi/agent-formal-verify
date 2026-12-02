@@ -70,6 +70,10 @@ def rust_functions(mask):
                 header = mask[boundary:i].rstrip()
                 macro = header.endswith("!") or bool(re.search(r"\bmacro_rules\s*!\s*\w+\s*$", header))
                 if item and item[0] in ("impl", "trait"):
+                    # A braced const argument in the header ends before the next generic argument or closing angle.
+                    if re.compile(r"\s*[,>]").match(mask, stop):
+                        i = stop
+                        continue
                     # A block's items are no module's items, so an include! or mod in it is no route.
                     blocks.append((i, stop))
                     walk(i + 1, stop - 1, (*namespace, f"<{normalized(mask[item[2]:i])}>"), in_body=True, in_block=True)
@@ -114,9 +118,26 @@ HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
 STATEMENT_END = re.compile(r"\s*;")
-RUNS_CODE = re.compile(r"[(\[{?]|\b(?:return|break|continue|await|yield)\b")
+# The mask blanks character contents. String comparisons can call stubbed library code.
+SCALAR_LITERAL = r"""(?:true|false|-?[0-9]\w*(?:\.[0-9]\w*)?(?:[eE][+-][0-9_]+)?|b?'\s*')"""
+LITERAL_COMPARISON = re.compile(rf"{SCALAR_LITERAL}\s*(?:==|!=|<=|>=|<|>)\s*{SCALAR_LITERAL}")
+BOOLEAN_NAME = re.compile(r"(?:r#)?[^\W\d]\w*")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
+
+
+def inert_cover(arguments):
+    """Only omit conditions that cannot call an overloaded Rust operator or access a field via Deref."""
+    condition = arguments.partition(",")[0].strip()
+    if not condition:
+        return True
+    for part in re.split(r"&&|\|\|", condition):
+        operand = part.strip()
+        if operand in ("return", "break", "continue", "yield"):
+            return False
+        if not BOOLEAN_NAME.fullmatch(operand) and not LITERAL_COMPARISON.fullmatch(operand):
+            return False
+    return True
 
 
 def applies_cfg(attribute):
@@ -518,7 +539,7 @@ def kani_surface(path, reader):
             end = after_closing(mask, match.end() - 1)
             read.append((match.start(), end))
             # A cover whose condition can run code, such as a call or a `return`, can change what its harness checks.
-            if kind == "cover" and not RUNS_CODE.search(mask, match.end(), end - 1):
+            if kind == "cover" and inert_cover(mask[match.end():end - 1]):
                 covers.append((match.start(), end))
             # The generator's explicit type arguments constrain its domain alongside its predicate.
             if kind == "any_where":
@@ -534,9 +555,9 @@ def kani_surface(path, reader):
         if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
             read.append((start, end))
             attributes.setdefault(owner_at(start, attribute=True), []).append(item)
-    def body(function):
+    def body(function, start):
         # Each cover is an item of its own, so an added cover leaves the body as it was.
-        kept, start = [], function.body
+        kept = []
         for begin, end in covers:
             if function.body < begin < function.end:
                 kept.append(text[start:begin])
@@ -553,14 +574,14 @@ def kani_surface(path, reader):
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
         value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
         spans.append((match.start(), f"harness {harness.name}", value))
-        spans.append((harness.body, f"body {harness.name}", body(harness)))
+        spans.append((harness.body, f"body {harness.name}", body(harness, harness.body)))
     # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
     for function in functions:
         nested = any(other.body < function.start < other.end for other in functions)
         if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            spans.append((function.body, f"body {function.name}", body(function)))
+            spans.append((function.body, f"body {function.name}", body(function, function.start)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { command, elanListsPin, excludes, fakeTlc, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
+import { command, elanListsPin, excludes, fakeEverystate, fakeTlc, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -57,6 +57,7 @@ test("the mutation runner checks each TLA+ mutation against its one property and
     "+ x' = x + 2 \\* BUG",
   ]);
   assert.equal(result.stdout, [
+    "ENGINE TLC 2.19 (custom JAR)",
     "DETECTED skip a step: Small fails in run 'n=4' (Invariant Small is violated)",
     "UNCOVERED Ends",
     "UNCOVERED Other",
@@ -69,13 +70,13 @@ test("the mutation runner checks each TLA+ mutation against its one property and
 
 test("the mutation runner finds its spec's matrix section however the spec line writes the path", () => {
   const { result } = tlaMutations(["check INVARIANTS Small"], ["mutation skip", "detects Small", "only n=4", "- x' = x + 1", "+ x' = x + 2 \\* BUG"], undefined, "./One.tla");
-  assert.equal(result.stdout, "DETECTED skip: Small fails in run 'n=4' (Invariant Small is violated)\nSUMMARY 1 of 1 mutations detected\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nDETECTED skip: Small fails in run 'n=4' (Invariant Small is violated)\nSUMMARY 1 of 1 mutations detected\n");
   assert.equal(result.status, 0);
 });
 
 test("the mutation runner fails a mutation that every run still passes", () => {
   const { result } = tlaMutations(["check INVARIANTS Small"], ["mutation harmless", "detects Small", "- x + 1", "+ 1 + x"]);
-  assert.equal(result.stdout, "MISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nMISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
   assert.equal(result.status, 1);
 });
 
@@ -127,7 +128,7 @@ test("TLA mutation plans keep check order and reset checks at repeated spec sect
     ["spec One.tla", "check INVARIANT Small", "run first | N=4", "spec ./One.tla", "run unchecked | N=5"],
   ]) {
     const { dir, result } = tlaMutations([], ["mutation harmless", "detects Small", "- x + 1", "+ 1 + x"], undefined, undefined, matrix);
-    assert.equal(result.stdout, "MISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
+    assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nMISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
     assert.equal(readFileSync(join(dir, "calls"), "utf8"), "SPECIFICATION Spec\nINVARIANT Small\n".repeat(2));
   }
 });
@@ -149,19 +150,26 @@ test("the mutation runner checks the unmutated TLA+ spec on every selected run b
     "mutation stall", "detects Broken", "- x + 1", "+ x \\* BUG",
   ].join("\n") + "\n");
   writeFileSync(join(dir, "tools.jar"), "user supplied");
-  // TLC records whether each run holds a mutation, and fails Broken on the unmutated spec too.
+  // Each checker records whether a run holds a mutation and fails Broken on the unmutated spec too.
   // Small applies to both runs, so the unmutated spec runs three times before Broken fails.
-  const java = fakeTlc(dir, [
+  const check = [
     'for last; do :; done',
     'if grep -q BUG "$last"; then echo mutated; else echo unmutated; fi >> "$TASK_TRACE"',
     'if grep -q Broken "$(dirname "$last")/MC.cfg"; then echo "Error: Invariant Broken is violated."; exit 12; fi',
     'echo "Model checking completed. No error has been found."',
-  ].join("\n"));
-  const result = run(dir, "mutate.py", [join(dir, "One.mutations")], { JAVA: java, TLC_JAR: join(dir, "tools.jar") });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /^FAIL unmutated model did not pass Broken: FAIL One n=5: Error: Invariant Broken is violated\./);
-  excludes(result.stdout, "skip");
-  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "unmutated\n".repeat(3));
+  ].join("\n");
+  for (const [engine, env] of [
+    ["TLC 2.19 (custom JAR)", { JAVA: fakeTlc(dir, check), TLC_JAR: join(dir, "tools.jar") }],
+    ["everystate 0.4.6", { TLC_ENGINE: "everystate", EVERYSTATE: fakeEverystate(dir, check) }],
+  ]) {
+    const calls = join(dir, engine + ".calls");
+    const result = run(dir, "mutate.py", [join(dir, "One.mutations")], { ...env, TASK_TRACE: calls });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.ok(result.stdout.startsWith(`ENGINE ${engine}\nFAIL unmutated model did not pass Broken: FAIL One n=5: Error: Invariant Broken is violated.`), result.stdout);
+    excludes(result.stdout, "skip");
+    excludes(result.stdout, "SUMMARY");
+    assert.equal(readFileSync(calls, "utf8"), "unmutated\n".repeat(3));
+  }
 });
 
 test("the mutation runner rejects text that is absent or repeated, and a property the matrix does not check", () => {
@@ -226,7 +234,7 @@ const leanError = (line, extra = {}) => ({ pos: { line, column: 2 }, data: "unso
 
 const leanAnalysis = (declarations, errors = [], commands = []) => ({ declarations, errors, commands });
 
-function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}) {
+function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}, launch = run) {
   const { dir, project } = leanProject();
   writeFileSync(join(project, "Model/Step.lean"), model);
   const audit = freezeRecord(join(project, "Model/Step.statements"), frozen);
@@ -243,11 +251,12 @@ function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}) {
     '[ "$6" = env ] && [ "$7" != lean ] && { shift 6; exec "$@"; }',
     'echo analyse >> "$TASK_TRACE"',
     '[[ "$9" == */lean-analysis.lean && "${10}" == analyze ]] || { echo "unexpected elan call: $*" >&2; exit 9; }',
+    '[ -z "${TASK_LEAN_DELAY-}" ] || sleep "$TASK_LEAN_DELAY"',
     '[ -z "${TASK_LEAN_NOTE-}" ] || echo "$TASK_LEAN_NOTE"',
     '[ -z "${TASK_LEAN_FAIL-}" ] || exit 1',
     'python3 "$TASK_LEAN_DRIVER" "$TASK_LEAN_CONFIG" "${11}"',
   ].join("\n"));
-  const result = run(dir, "mutate.py", [join(project, "Model/Step.mutations")], {
+  const result = launch(dir, "mutate.py", [join(project, "Model/Step.mutations")], {
     TASK_PROJECT: project, TASK_AUDIT: audit, LEAN_PATH: join(project, ".lake/build/lib/lean"),
     TASK_LEAN_DRIVER: join(logs, "lean-analysis.py"), TASK_LEAN_CONFIG: config, ...env,
   });
@@ -282,6 +291,38 @@ test("the Lean mutation runner reads Lean's output as UTF-8 whatever the locale'
     const result = mutate({ ...env, ...ascii });
     assert.deepEqual([result.status, result.stdout, result.stderr], [utf8.status, utf8.stdout, utf8.stderr]);
   }
+});
+
+// Runs a helper as run() does, with the elapsed-time reports due after 0.05 seconds instead of fifteen.
+function runWithShortProgress(dir, script, args, extra) {
+  const program = [
+    "import runpy, sys",
+    `sys.path.insert(0, ${JSON.stringify(scripts)})`,
+    "import processes",
+    "processes.PROGRESS_DELAY = 0.05",
+    "processes.PROGRESS_INTERVAL = 0.05",
+    `sys.argv = ${JSON.stringify([script, ...args])}`,
+    `runpy.run_path(${JSON.stringify(join(scripts, script))}, run_name='__main__')`,
+  ].join("\n");
+  return spawnSync("python3", ["-B", "-c", program], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: join(dir, "bin") + ":" + process.env.PATH, TASK_TRACE: join(dir, "calls"), ...extra },
+  });
+}
+
+test("long Lean mutant checks report their elapsed time on stderr without changing stdout", () => {
+  const decls = [leanDecl("Step.property", 2)];
+  const mutate = (env, launch) => leanMutations("def step (n : Nat) : Nat := n + 1\n", ["Step.property"], leanAnalysis(decls),
+    noStep + "\nmutation same step\n- n + 1\n+ 1 + n\n", [{ text: ":= n\n", analysis: leanAnalysis(decls, [leanError(2)]) }],
+    env, launch);
+  const quick = mutate();
+  // Lean takes a moment over each elaboration, as a large model does.
+  const slow = mutate({ TASK_LEAN_DELAY: "0.25" }, runWithShortProgress);
+  assert.deepEqual([slow.status, slow.stdout], [quick.status, quick.stdout], slow.stderr);
+  for (const label of ["unmutated model", "mutation no step", "mutation same step"]) {
+    assert.match(slow.stderr, new RegExp(`^\\[lean\\] ${label}: \\d+s elapsed$`, "m"));
+  }
+  excludes(quick.stderr, "elapsed");
 });
 
 test("Lean mutation coverage preserves fully qualified identities and private exemptions", () => {
@@ -727,4 +768,56 @@ test("mutate.py flushes each verdict immediately on non-TTY pipes", async () => 
   });
   assert.equal(times.length, 2);
   assert.ok(times[1] - times[0] >= 350, `expected streamed first verdict before delayed second verdict (${times[1] - times[0]}ms)`);
+});
+
+test("mutate.py supports TLC_ENGINE=everystate without Java, passes -lncheck final, accepts named temporal violations, and tags SUMMARY", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\na == x + 1\nb == x + 2\n====\n");
+  writeFileSync(join(dir, "One.matrix"), [
+    "spec One.tla",
+    "check PROPERTIES Ends",
+    "reach Full | n=4",
+    "run n=4 | N=4",
+  ].join("\n") + "\n");
+  writeFileSync(join(dir, "One.mutations"), [
+    "mutation stall", "detects Ends", "- x + 1", "+ x \\* LIVEBUG",
+    "mutation unreached", "detects reach:Full", "- x + 2", "+ x \\* REACHBUG",
+  ].join("\n") + "\n");
+  const es = fakeEverystate(dir, [
+    'printf "%s\\n" "$*" >> "$TASK_TRACE"',
+    'for last; do :; done',
+    'run_dir=$(dirname "$last")',
+    'if grep -q "^INVARIANT Reach" "$run_dir/MC.cfg"; then',
+    '  if ! grep -q REACHBUG "$run_dir/One.tla"; then',
+    '    inv=$(sed -n "s/^INVARIANT //p" "$run_dir/MC.cfg")',
+    '    echo "Error: Invariant $inv is violated by the initial state:"; exit 12',
+    '  fi',
+    '  echo "Model checking completed. No error has been found."; exit 0',
+    'fi',
+    'if grep -q LIVEBUG "$last"; then',
+    '  echo "Error: Temporal property Ends was violated."; exit 13',
+    'fi',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"));
+  const res = run(dir, "mutate.py", [join(dir, "One.mutations")], {
+    TLC_ENGINE: "everystate",
+    EVERYSTATE: es,
+    JAVA: join(dir, "no-such-java"),
+    TLC_CACHE: join(dir, "empty-cache"),
+    TLC_WORKERS: "4",
+  });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(res.stdout, [
+    "ENGINE everystate 0.4.6",
+    "DETECTED stall: Ends fails in run 'n=4' (Temporal property Ends was violated)",
+    "DETECTED unreached: reach:Full fails in run 'n=4' (the model never reaches this state)",
+    "SUMMARY 2 of 2 mutations detected (everystate 0.4.6)",
+    "",
+  ].join("\n"));
+  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  assert.equal(calls.length, 4);
+  for (const call of calls) includes(call, "-lncheck final");
+  // Baseline reach uses 1 worker; reach mutation allows TLC_WORKERS.
+  includes(calls[1], "-workers 1");
+  includes(calls[3], "-workers 4");
 });
