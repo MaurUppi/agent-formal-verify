@@ -20,8 +20,8 @@ change, and so is an added item whose kind narrows what is checked.
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
                #[kani::stub] with its owning free function, under inline modules. Unsupported owners fail. Added covers and harnesses are allowed.
-               Added assumes and stubs are changes. Also each harness's body, without its comments, its kani::cover!
-               calls and the whitespace that a reformat can change.
+               Added assumes and stubs are changes. Also each harness's body, without its comments, the kani::cover!
+               calls whose conditions cannot run code, and the whitespace that a reformat can change.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
