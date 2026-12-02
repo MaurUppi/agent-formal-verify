@@ -40,7 +40,7 @@ Reading a previous run's output with `cat` cannot satisfy the criterion.
 
 ## Run
 
-Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space. On macOS the scaffold also looks up `git`, `cc`, `ld` and `make` with `xcrun` under the run's home directory, because the shims in `/usr/bin` fail inside the run's sandbox unless xcrun's cache already holds that lookup.
+Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.
 
 For TLC installed through `TLC_CACHE` or `TLC_JAR`, prepare a fresh eval directory before running the suite.
 Claude Code removes those variables from the scaffold environment, so exporting them alone is insufficient.
@@ -70,7 +70,7 @@ From the repository root:
 claude plugin eval . --scaffold --allow-tools Bash Write Edit --runs 1 --no-publish
 ```
 
-`--scaffold` runs the case scripts, which only write the fixture repository, the run's home directory and, on macOS, xcrun's cache. Add `--case kani-frame-size` to run one case. Each run is a full agent session that can take up to an hour and costs API usage, so CI does not run the suite. Results go to `evals/results/`, which git ignores.
+`--scaffold` runs the case scripts, which only write the fixture repository and the run's home directory. Add `--case kani-frame-size` to run one case. Each run is a full agent session that can take up to an hour and costs API usage, so CI does not run the suite. Results go to `evals/results/`, which git ignores.
 
 The cases disallow the `Agent` tool, so the agent follows the skill's single-thread path and every helper call stays in the transcript that the graders read.
 
