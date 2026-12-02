@@ -988,12 +988,36 @@ test("a removed Kani harness is changed", () => {
   assertChanged(recordedThenEdited(null, "rust", remove), "rust", "removed harness proofs::consume_keeps_invariant");
 });
 
-test("a Kani body edit that touches no assume, cover, stub or harness is unchanged", () => {
+test("an edit to a production function, or a Kani form in its comment or string, is unchanged", () => {
   assertUnchanged(recordedThenEdited(null, "rust", rust("Some(State { next: state.next + 1, ..state })", "Some(State { next: state.next + 2, ..state })")), "rust");
-  const commented = rust("kani::assume(invariant(window, state));", '// kani::assume(false);\n        let _text = "kani::assume(false)";\n        kani::assume(invariant(window, state));');
+  const commented = rust("    if state.next < state.consumed + window {", '    // kani::assume(false);\n    let _text = "kani::assume(false)";\n    if state.next < state.consumed + window {');
   assertUnchanged(recordedThenEdited(null, "rust", commented), "rust");
-  // The record reads the body of a harness, not of the functions it calls.
-  assertUnchanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust");
+});
+
+test("a narrowed input or assumption helper beside a Kani harness is changed", () => {
+  assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed body proofs::inputs");
+  const bounded = (files) => {
+    rust("kani::assume(state.next <= 6 && state.consumed <= 6);", "kani::assume(bounded(state));")(files);
+    rust("    fn inputs()", "    fn bounded(state: State) -> bool {\n        state.next <= 6 && state.consumed <= 6\n    }\n\n    fn inputs()")(files);
+  };
+  assertChanged(recordedThenEdited(bounded, "rust", rust("state.next <= 6 && state.consumed <= 6\n", "true\n")), "rust", "changed body proofs::bounded");
+  // A helper's covers follow a harness's: one that can run code stays in the body.
+  const assumption = "        kani::assume(invariant(window, state));";
+  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed body proofs::inputs");
+  assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
+});
+
+test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
+  const files = models();
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  rewriteStatements(files.record, (record) => {
+    const entry = record.models[files.rust];
+    delete entry.helper_bodies;
+    delete entry.surface["body proofs::inputs"];
+  });
+  assertChanged(compared(files), "rust", "previous baseline did not record the functions beside its harnesses");
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  assertUnchanged(compared(files), "rust");
 });
 
 const claimBody = "changed body proofs::claim_keeps_invariant";

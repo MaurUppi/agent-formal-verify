@@ -519,21 +519,33 @@ def kani_surface(path, reader):
         if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
             read.append((start, end))
             attributes.setdefault(owner_at(start, attribute=True), []).append(item)
+    def body(function):
+        # Each cover is an item of its own, so an added cover leaves the body as it was.
+        kept, start = [], function.body
+        for begin, end in covers:
+            if function.body < begin < function.end:
+                kept.append(text[start:begin])
+                start = semicolon.end() if (semicolon := STATEMENT_END.match(mask, end)) else end
+        kept.append(text[start:function.end])
+        return normalized(" ".join(kept))
+
+    harnesses = []
     for match in PROOF.finditer(mask):
         read.append(match.span())
         harness = owner_at(match.start(), attribute=True)
+        harnesses.append(harness)
         enclosing = sorted((item for item in functions + modules if item.start <= harness.start and harness.end <= item.end), key=lambda item: item.start)
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
         value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
         spans.append((match.start(), f"harness {harness.name}", value))
-        # Each cover is an item of its own, so an added cover leaves the body as it was.
-        kept, start = [], harness.body
-        for begin, end in covers:
-            if harness.body < begin < harness.end:
-                kept.append(text[start:begin])
-                start = semicolon.end() if (semicolon := STATEMENT_END.match(mask, end)) else end
-        kept.append(text[start:harness.end])
-        spans.append((harness.body, f"body {harness.name}", normalized(" ".join(kept))))
+        spans.append((harness.body, f"body {harness.name}", body(harness)))
+    # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
+    scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
+              for harness in harnesses}
+    for function in functions:
+        nested = any(other.body < function.start < other.end for other in functions)
+        if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
+            spans.append((function.body, f"body {function.name}", body(function)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
