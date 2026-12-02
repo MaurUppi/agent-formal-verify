@@ -241,14 +241,18 @@ test("long Kani runs report their elapsed time on stderr without changing stdout
     `sys.argv = ['kani.py', 'check', ${JSON.stringify(dir)}]`,
     "sys.exit(kani.main())",
   ].join("; ");
-  const result = spawnSync("python3", ["-B", "-c", script], {
+  const options = {
     encoding: "utf8",
     env: { ...process.env, KANI_HOME: join(dir, "kani"), TASK_TRACE: join(dir, "calls") },
-  });
+  };
+  const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   for (const label of ["discovery", name]) assert.match(result.stderr, new RegExp(`^\\[kani\\] ${label}: \\d+s elapsed$`, "m"));
   assert.equal(result.stdout, quick.stdout);
   excludes(quick.stderr, "elapsed");
+  const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
+  assert.equal(silent.status, 0, silent.stdout);
+  assert.equal(silent.stdout, quick.stdout);
 });
 
 test("Kani keeps rustup toolchain libraries a parent cargo exports away from the bundled toolchain", () => {

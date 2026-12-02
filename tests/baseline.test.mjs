@@ -998,6 +998,31 @@ test("an edit to a production function, or a Kani form in its comment or string,
   assertUnchanged(recordedThenEdited(null, "rust", commented), "rust");
 });
 
+test("a narrower Kani helper return type changes the baseline even when its body stays identical", () => {
+  const source = `mod proofs {
+    fn input() -> u16 { kani::any() }
+    #[kani::proof] fn fits() {
+      let value = u32::from(input());
+      kani::cover!(value == 255);
+      assert!(value <= 255);
+    }
+  }`;
+  const setup = (files) => writeFileSync(files.rust, source);
+  const changed = recordedThenEdited(setup, "rust", rust("input() -> u16", "input() -> u8"));
+  assertChanged(changed, "rust", "changed body proofs::input", "fn input()->u16", "fn input()->u8");
+  assertUnchanged(recordedThenEdited(setup, "rust", rust("input() -> u16", "input( ) /* result */ -> u16")), "rust");
+});
+
+test("turning a Kani assertion helper into an unpolled async function changes the baseline", () => {
+  const source = `mod proofs {
+    fn validate(x: u8) { assert!(x < 128); }
+    #[kani::proof] fn checked() { validate(kani::any()); kani::cover!(true); }
+  }`;
+  const changed = recordedThenEdited((files) => writeFileSync(files.rust, source), "rust",
+    rust("fn validate(", "async fn validate("));
+  assertChanged(changed, "rust", "changed body proofs::validate", "async fn validate");
+});
+
 test("a narrowed input or assumption helper beside a Kani harness is changed", () => {
   assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed body proofs::inputs");
   const bounded = (files) => {
@@ -1009,6 +1034,18 @@ test("a narrowed input or assumption helper beside a Kani harness is changed", (
   const assumption = "        kani::assume(invariant(window, state));";
   assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed body proofs::inputs");
   assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
+});
+
+test("a function added beside a Kani harness is changed, since it can shadow a production function, and an added harness is not", () => {
+  // The added claim shadows the one that `use super::*;` brings in, so claim_keeps_invariant no longer checks the production bug.
+  const shadowed = recordedThenEdited(null, "rust", (files) => {
+    rust("Some(State { next: state.next + 1, ..state })", "Some(State { next: state.next + 2, ..state })")(files);
+    rust("    fn inputs()", "    fn claim(_window: u16, _state: State) -> Option<State> {\n        None\n    }\n\n    fn inputs()")(files);
+  });
+  assertChanged(shadowed, "rust", "added body proofs::claim");
+  // An inherent method takes priority over a trait method of the same name.
+  assertChanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    impl State {\n        fn clone(&self) -> Self {\n            *self\n        }\n    }\n\n    fn inputs()")), "rust", "added body proofs::<impl State>::clone");
+  assertUnchanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    #[kani::proof]\n    fn added() {\n        assert!(invariant(1, State { next: 0, consumed: 0 }));\n    }\n\n    fn inputs()")), "rust");
 });
 
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
@@ -1031,6 +1068,20 @@ const arbitrary = (body) => (files) => {
 };
 const anyState = arbitrary("State { next: kani::any(), consumed: kani::any() }");
 const anyOwner = "proofs::<impl kani::Arbitrary for State>::any";
+
+test("a braced const argument leaves the impl methods visible", () => {
+  const source = `const WIDTH: usize = 2;
+struct Input<const N: usize, const M: usize>;
+impl Input<{ WIDTH * 2 }, { WIDTH + 1 }> {
+    fn sample() -> u8 { kani::any() }
+}
+#[kani::proof]
+fn bounded() { assert!(Input::<4, 3>::sample() < 128); }
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
+    "changed body <impl Input<{WIDTH*2},{WIDTH+1}>>::sample");
+});
 
 test("a narrowed input that a Kani Arbitrary impl beside a harness builds is changed", () => {
   assertChanged(recordedThenEdited(anyState, "rust", rust("next: kani::any()", "next: 0")), "rust", `changed body ${anyOwner}`);
