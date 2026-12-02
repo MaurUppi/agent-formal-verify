@@ -34,9 +34,9 @@ Record the sync commit, the commits read and the answers to two questions in the
 
 Then search for new targets in code no model covers, unless the user asked only to recheck the existing models.
 
-Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. For protocols between processes, search with `rg -w` for `ack`, `lease` and `ttl`, and with `rg -i` for `retry`, `backoff`, `timeout`, `deadline`, `idempoten`, `dedup`, `fencing`, `FOR UPDATE`, `compare_?and_?(swap|set)`, `compare_exchange`, `webhook` and `consumer`. Classify each hit:
+Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. For protocols between processes, search with `rg -w` for `ack`, `lease` and `ttl`, and with `rg -i` for `retry`, `backoff`, `timeout`, `deadline`, `idempoten`, `dedup`, `fencing`, `FOR UPDATE`, `compare_?(and_?)?(swap|set|exchange)`, `webhook` and `consumer`. Classify each hit:
 
-- Model hand-written protocols, including hand-overs, bounded pipelines, queues with ordered output, shutdown, cleanup, retry and lease loops, and requests between processes that can be lost, repeated or timed out.
+- Model hand-written protocols, including hand-overs, bounded pipelines, queues with ordered output, shutdown, cleanup, retry and lease loops, and requests between processes.
 - Leave data-parallel loops over disjoint indices to ThreadSanitizer or the language's race detector, and say so in the reply.
 - For library-owned channels or executors, model the calling code.
 - Use Lean for arithmetic the protocol or output depends on. Examples include slot and splice indices, window bounds, sizes computed and checked differently, and encoder round trips. Search for `%`, `- 1`, `+ 1`, `>>`, `overlap`, `splice` and `offset` near the protocol's data.
