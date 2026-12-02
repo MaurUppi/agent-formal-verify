@@ -33,12 +33,23 @@ clone_tree() {
 # that runs Xcode's directly into the run's home directory, and puts that directory first on PATH in the run's
 # .zshenv, which the agent's zsh reads, so the agent's shell and the helpers it starts find it.
 provide_git() {
-  local bin=$HOME/.local/bin
+  local bin=$HOME/.local/bin git_script
   [ "$(uname -s)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ] || return 0
   mkdir -p "$bin"
-  printf '#!/bin/sh\nexec "%s/usr/bin/git" "$@"\n' "$(xcode-select -p)" > "$bin/git"
-  chmod +x "$bin/git"
-  printf "export PATH=\"%s:\$PATH\"\n" "$bin" >> "$HOME/.zshenv"
+  # Git derives its helper directory from the invoked executable path, so a symlink in this home is not enough.
+  git_script=$(printf '#!/bin/bash\nexec %q "$@"\n' "$(xcode-select -p)/usr/bin/git")
+  if [ -e "$bin/git" ] || [ -L "$bin/git" ]; then
+    if [ -L "$bin/git" ] || [ ! -f "$bin/git" ] || [ "$(cat "$bin/git")" != "$git_script" ]; then
+      printf 'Refusing to replace existing eval Git: %s\n' "$bin/git" >&2
+      return 1
+    fi
+  else
+    (set -C; printf '%s\n' "$git_script" > "$bin/git")
+    chmod +x "$bin/git"
+  fi
+  if ! grep -Fxq 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.zshenv" 2> /dev/null; then
+    printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshenv"
+  fi
 }
 
 # Gives the run's home directory the checker installations that the setup helper looks for there: the TLC jar
