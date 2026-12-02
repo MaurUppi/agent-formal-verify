@@ -8,6 +8,8 @@
 
 Each run of the matrix runner, and each mutation run on a TLA+ model, now prints an `ENGINE` line before its first check, such as `ENGINE TLC 2.19 (tla2tools v1.7.4)`, and the HTML report that `TLC_HTML_REPORT` writes names the engine. A `TLC_ENGINE` value other than `tlc` or `everystate`, such as `TLC`, now makes `setup.sh tla` and both runners print `UNAVAILABLE TLC_ENGINE='TLC' is not supported; use 'tlc' or 'everystate'` and exit 3, before the matrix runner checks `TLC_HTML_REPORT` and before any run starts. An unset or empty `TLC_ENGINE` still selects Java TLC. Before this change, the helpers ignored `TLC_ENGINE`.
 
+The Kani baseline reads a function's body after a braced const argument in its return type or where clause, a braced type macro, or the never return type. Older records can contain a const expression in place of the body or omit the function. Review affected functions against the original revision and record them again.
+
 ## 0.4.17 - one Cargo build directory per Rust mutation run, and elapsed time for long Kani and Lean runs
 
 The Rust mutation runner now builds the crate for discovery, for the unmutated checks and for every mutation in one Cargo target directory, so Kani compiles the crate's dependencies once per run rather than once per mutation. Each mutation still checks a fresh copy of the crate. The target directory is in a temporary directory that the runner removes when it ends, including when `SIGTERM`, `SIGINT` or `SIGHUP` stops it. A copy keeps the modification times of the original files, which can be older than the previous mutant's build, so Kani's Cargo now compares file contents to decide what to rebuild. By modification times alone, such a copy would reuse the mutant's build.

@@ -68,7 +68,16 @@ def rust_functions(mask):
             elif mask[i] == "{":
                 stop = after_closing(mask, i)
                 header = mask[boundary:i].rstrip()
-                macro = header.endswith("!") or bool(re.search(r"\bmacro_rules\s*!\s*\w+\s*$", header))
+                macro = re.search(r"\b(?:\w+\s*!|macro_rules\s*!\s*\w+)$", header)
+                if item and item[0] == "fn":
+                    # A const argument sits between generic delimiters. A braced type macro names its macro before !.
+                    # Both belong to the signature; the brace after a never return type opens the function body.
+                    const_argument = header.endswith(("<", ",", "=")) and re.compile(r"\s*[,>]").match(mask, stop)
+                    if macro or const_argument:
+                        if macro:
+                            opaque.append((i, stop))
+                        i = stop
+                        continue
                 if item and item[0] in ("impl", "trait"):
                     # A block's items are no module's items, so an include! or mod in it is no route.
                     blocks.append((i, stop))
