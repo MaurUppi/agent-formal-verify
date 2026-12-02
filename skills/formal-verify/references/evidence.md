@@ -5,6 +5,7 @@ Include the matching meaning from this table where each kind of evidence first a
 | Evidence | Meaning to give |
 | --- | --- |
 | TLC passes | TLC tried every ordering of the modelled steps at the listed small sizes and found none that breaks the property. The SUMMARY line's state total is the size of that search, not a count of real runs. |
+| everystate passes | The native `everystate` engine tried every ordering of the modelled steps at the listed small sizes (using `-lncheck final` for liveness) and found none that breaks the property. The runner uses in-memory storage and needs no JVM. Report the engine version. Compare speed only when both engines were timed on the same workload. Use Java TLC for an authoritative TLC/SANY verdict because everystate skips some SANY semantic checks and can produce a different liveness counter-example. |
 | Kani passes | Kani checked every input within the stated bounds and found no violation. Larger inputs are not covered. |
 | Lean passes | Lean proved the property for every input, under the listed assumptions. |
 | Kernel replay passed | Lean's kernel checked every declaration of the built modules a second time, including any that a command added without a check. `unavailable` means the pinned Lean has no `leanchecker`, so this second check did not run. |
