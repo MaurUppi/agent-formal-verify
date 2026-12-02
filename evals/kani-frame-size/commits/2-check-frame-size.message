@@ -1,0 +1,4 @@
+Check frame_size with Kani
+
+The harness in src/lib.rs checks frame_size for every u16 count and width.
+src/lib.mutations lists the bugs it must detect.

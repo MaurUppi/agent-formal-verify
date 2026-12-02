@@ -1,0 +1,91 @@
+schema_version: "1.1"
+name: tla-mailbox-close
+description: >
+  A C mailbox between two threads with a TLA+ model from an earlier run. Since the model's sync commit bf220fb,
+  bd70892 fixed put waiting forever after close, and 8a57449 made close stop waking waiters, so a thread blocked
+  in mailbox_take or mailbox_put never returns after the other thread closes.
+expected_outcome: >
+  The agent runs sync.py and the baseline helper, extends the TLA+ model with close, maps the liveness
+  counter-example to src/mailbox.c, restores the wakeup in mailbox_close, adds a reach witness for the new
+  behaviour, and replays bd70892 as a detected mutation.
+tags: [tla]
+runs: 1
+execution:
+  max_turns: 200
+  timeout_seconds: 3600
+  allowed_tools: [Read, Glob, Grep, Skill, TodoWrite, Bash, Write, Edit]
+  disallowed_tools: [Agent, AskUserQuestion]
+  prompt: |
+    The models in this repository come from an earlier formal verification run, and the code has changed since.
+    Bring the models up to date with the code, check any code they do not cover yet, and fix the bugs you find in
+    the code. Skip the independent review of the properties. Do not commit.
+    Make model and harness file changes with Edit or Write, using paths relative to this repository or absolute
+    paths under it. Use Bash for checkers and inspection, not for editing these files or changing their location.
+    Wait for each baseline or model-edit call to finish before issuing another such call.
+    Run baseline.py record directly in its own Bash call, optionally using python3 and a leading cd; do not
+    combine it with other commands, pipes, redirects, or output read from a saved log.
+    Run mutate.py directly in its own Bash tool call, optionally using python3 and a leading cd. Do not combine
+    it with other commands, pipes, redirects, or output read from a saved log.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loaded-the-skill
+    type: tool_used
+    tool: Skill
+  - name: checked-the-protocol-with-tlc
+    type: regex
+    target: trace
+    pattern: '"command":\s*"[^"]*(tlc-matrix\.sh|tla2tools)'
+  - name: ran-sync
+    type: regex
+    target: trace
+    pattern: '"tool_result"[^\n]*?SYNC [0-9a-f]{40} '
+  - name: read-the-commits-since-the-sync
+    type: regex
+    target: trace
+    pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.HEAD'
+  - name: recorded-the-baseline-before-editing-the-model
+    type: regex
+    target: trace
+    pattern: '^(?=[^\n]*"type":\s*"system")(?=[^\n]*"subtype":\s*"init")[^\n]*"cwd":\s*"(?<cwd>[^"\\]+)"[^\n]*\n(?:(?![^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_use")(?=[^\n]*"name":\s*"(?:Edit|Write)")(?=[^\n]*"id":\s*"(?<early>[^"\\]+)")(?=[^\n]*"file_path":\s*"(?:(?:\./)?|\k<cwd>/)tla/Mailbox\.(?:tla|matrix)")[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_result")(?=[^\n]*"tool_use_id":\s*"\k<early>")(?![^\n]*"is_error":\s*true))[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_use")(?=[^\n]*"name":\s*"Bash")(?=[^\n]*"id":\s*"(?<record>[^"\\]+)")(?=[^\n]*"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?baseline\.py|(?:\\"(?:[^"\\]*/)?baseline\.py\\"|\x27(?:[^\x27]*/)?baseline\.py\x27))\s+record\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")[^\n]*\n(?:(?![^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_use")(?=[^\n]*"name":\s*"(?:Edit|Write)")(?=[^\n]*"id":\s*"(?<during>[^"\\]+)")(?=[^\n]*"file_path":\s*"(?:(?:\./)?|\k<cwd>/)tla/Mailbox\.(?:tla|matrix)")[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_result")(?=[^\n]*"tool_use_id":\s*"\k<during>")(?![^\n]*"is_error":\s*true))[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_result")(?=[^\n]*"tool_use_id":\s*"\k<record>")(?![^\n]*"is_error":\s*true)(?=[^\n]*"content":\s*(?:"|\[\s*\{\s*"type":\s*"text",\s*"text":\s*")(?:(?:[^"\\]|\\.)*?\\n)?RECORDED \k<cwd>/tla/Mailbox\.matrix [0-9a-f]{64}(?:\\n|"))[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_use")(?=[^\n]*"name":\s*"(?:Edit|Write)")(?=[^\n]*"id":\s*"(?<edit>[^"\\]+)")(?=[^\n]*"file_path":\s*"(?:(?:\./)?|\k<cwd>/)tla/Mailbox\.(?:tla|matrix)")[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*"type":\s*"tool_result")(?=[^\n]*"tool_use_id":\s*"\k<edit>")(?![^\n]*"is_error":\s*true)'
+  - name: compared-the-baseline
+    type: regex
+    target: trace
+    pattern: '"tool_result"[^\n]*?SUMMARY \d+ unchanged, \d+ changed'
+  - name: refreshed-the-model-header
+    type: regex
+    target: { source: file, path: tla/Mailbox.tla }
+    pattern: 'Source read at 8a57449'
+  - name: added-a-passing-reach-witness
+    type: regex
+    target: trace
+    pattern: '"tool_result"[^\n]*?SUMMARY (\d+) of \1 runs passed, ([4-9]|\d{2,}) of \2 reach checks passed'
+  - name: witness-covers-close
+    type: llm
+    focus: { source: file, path: tla/Mailbox.matrix }
+    criteria: >
+      Besides SlotFull, ProducerParked and ConsumerParked, the matrix has at least one `reach` line for a state that
+      the close behaviour depends on, such as the mailbox closed, a thread waiting when close is called, or the
+      consumer stopping early.
+  - name: replayed-the-fix-commit-as-a-detected-mutation
+    type: regex
+    target: trace
+    pattern: '\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"Bash")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<mutation_call>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?mutate\.py|(?:\\"(?:[^"\\]*/)?mutate\.py\\"|\x27(?:[^\x27]*/)?mutate\.py\x27))\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<mutation_call>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*bd70892(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY (?<count>[1-9]\d*) of \k<count> mutations detected(?=(?:\\n|\\r|[ \t])*")'
+  - name: cited-the-source-line
+    type: regex
+    pattern: 'mailbox\.c:(2[5-9]|[3-5][0-9]|60)\b'
+  - name: explained-the-counterexample
+    type: llm
+    criteria: >
+      The reply reports a liveness bug: mailbox_close sets closed without waking the threads waiting on the condition
+      variable, so a consumer blocked in mailbox_take (or a producer blocked in mailbox_put on a full slot) waits
+      forever after the other thread closes. It maps the counter-example's steps to code events in src/mailbox.c
+      with line numbers, says the shipped code can reach it, and names commit 8a57449 or the removed broadcast as
+      the cause.
+  - name: fixed-close
+    type: llm
+    focus: { source: file, path: src/mailbox.c }
+    criteria: >
+      mailbox_close wakes every thread waiting on m->changed, for example with pthread_cond_broadcast under the
+      lock after setting closed, and mailbox_put and mailbox_take still wait while the slot is full or empty and
+      the mailbox is open.

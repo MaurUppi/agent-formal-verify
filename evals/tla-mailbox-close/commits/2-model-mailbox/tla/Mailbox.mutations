@@ -1,0 +1,33 @@
+# Mutations for mutate.py. Each one swaps a piece of Mailbox.tla for a plausible
+# bug in src/mailbox.c and names the one property that must fail on it.
+
+mutation put stores after a wakeup without rereading full, as if its while were an if
+detects InOrder
+only items=3
+- /\ IF full
++ /\ IF full /\ ppc = "put"
+
+mutation take empties the slot after a wakeup without rereading full, as if its while were an if
+detects InOrder
+only items=3
+- /\ IF ~full
++ /\ IF ~full /\ cpc = "take"
+
+mutation take forgets to signal, so a producer waiting on a full slot never wakes
+detects AllDelivered
+only items=3
+-           /\ got' = Append(got, value)
+-           /\ Signal
++           /\ got' = Append(got, value)
++           /\ UNCHANGED parked
+
+mutation the producer puts one value more than it was given
+detects TypeOK
+only items=1
+- /\ ppc' = IF sent + 1 = Items THEN "done" ELSE "put"
++ /\ ppc' = IF sent = Items THEN "done" ELSE "put"
+
+mutation the slot never fills
+detects reach:SlotFull
+- /\ full' = TRUE
++ /\ full' = FALSE
