@@ -24,7 +24,9 @@ change, and so is an added item whose kind narrows what is checked.
                Added assumes and stubs are changes. Also the body of each harness and of each other free function or
                method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
                conditions cannot run code, and the whitespace that a reformat can change. A helper's record includes
-               its attributes, qualifiers, parameters, return type and where clause as well as its body.
+               its attributes, qualifiers, parameters, return type and where clause as well as its body. An added
+               function or method there is a change, since it can shadow one that a glob import brings in. An added
+               harness can still have its own body.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
@@ -355,6 +357,10 @@ class KaniKind:
     def changes(self, entry, path):
         surface = kani_surface(path, self.reader)
         lines = differences(entry["surface"], surface, ("assume", "stub"))
+        # An added function or method can shadow one that a glob import such as `use super::*;` brings in, so a
+        # harness calls it with no edit to a recorded body. An added harness's own body is allowed with it.
+        lines += [f"  added {name}" for name in surface if name.startswith("body ") and name not in entry["surface"]
+                  and "harness " + name.removeprefix("body ") not in surface]
         if may_omit_generator_types(entry):
             lines.insert(0, "  previous baseline stored assumptions without distinguishing any_where input types; review the original assumptions and record this file again")
         if any(name.startswith("harness ") and "body " + name.removeprefix("harness ") not in entry["surface"] for name in entry["surface"]):

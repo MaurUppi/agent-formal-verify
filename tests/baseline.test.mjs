@@ -1036,6 +1036,18 @@ test("a narrowed input or assumption helper beside a Kani harness is changed", (
   assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
 });
 
+test("a function added beside a Kani harness is changed, since it can shadow a production function, and an added harness is not", () => {
+  // The added claim shadows the one that `use super::*;` brings in, so claim_keeps_invariant no longer checks the production bug.
+  const shadowed = recordedThenEdited(null, "rust", (files) => {
+    rust("Some(State { next: state.next + 1, ..state })", "Some(State { next: state.next + 2, ..state })")(files);
+    rust("    fn inputs()", "    fn claim(_window: u16, _state: State) -> Option<State> {\n        None\n    }\n\n    fn inputs()")(files);
+  });
+  assertChanged(shadowed, "rust", "added body proofs::claim");
+  // An inherent method takes priority over a trait method of the same name.
+  assertChanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    impl State {\n        fn clone(&self) -> Self {\n            *self\n        }\n    }\n\n    fn inputs()")), "rust", "added body proofs::<impl State>::clone");
+  assertUnchanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    #[kani::proof]\n    fn added() {\n        assert!(invariant(1, State { next: 0, consumed: 0 }));\n    }\n\n    fn inputs()")), "rust");
+});
+
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
