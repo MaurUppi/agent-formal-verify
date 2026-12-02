@@ -25,6 +25,10 @@ contract. Paths must be relative to the repository or absolute under the run's r
 The grader correlates tool-use IDs with successful results, accepts either field order, and gives no credit to
 an empty or read-only trace. It does not prove that an agent obeyed the editing contract or that printed checker
 output was not fabricated. Regression tests include long traces with the evidence in the middle.
+The successful record result must match the ID of a Bash call that invokes `baseline.py record` directly.
+Supported forms include a bare, relative, absolute or quoted helper path, an optional Python 3 interpreter,
+simple environment assignments and a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes
+and redirects are not credited. Reading a previous run's output with `cat` cannot satisfy the criterion.
 
 ## Run
 
