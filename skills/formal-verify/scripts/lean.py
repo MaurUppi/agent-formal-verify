@@ -130,14 +130,15 @@ def ready_pin(project):
     return toolchain
 
 
-def step(command, *, merge=True, env=None):
+def step(command, *, merge=True, env=None, label=None):
     """Run one build step and return its status as a shell reports it, its stdout and its stderr.
 
     With merge, stderr joins stdout in the order the step wrote them, and the returned stderr is empty. Lean and Lake
-    write UTF-8 whatever the locale, and the frozen records hash that text, so it is read as UTF-8.
+    write UTF-8 whatever the locale, and the frozen records hash that text, so it is read as UTF-8. With a label, the
+    step reports its elapsed time on stderr as '[lean] <label>: <N>s elapsed'.
     """
     def collect(process):
-        stdout, stderr = process.communicate()
+        stdout, stderr = processes.communicate(process, f"[lean] {label}" if label else None)
         status = process.returncode
         return (128 - status if status < 0 else status), stdout, stderr or ""
     try:
@@ -323,7 +324,7 @@ def checked(project, toolchain, files, freeze, out, work):
         if not sources:
             out(f"FAIL {project} has no .lean file to check")
             return 1
-    status, objects, log = step([*lake, "query", *(f"{source}:olean" for source in sources)], merge=False)
+    status, objects, log = step([*lake, "query", *(f"{source}:olean" for source in sources)], merge=False, label="build")
     log = lines(log)
     sorries = [line for line in log if SORRY.match(line)]
 
@@ -347,7 +348,7 @@ def checked(project, toolchain, files, freeze, out, work):
         module_list = work / "modules"
         module_list.write_text("".join(name + "\n" for name in modules), encoding="utf-8")
         audit_status, output, _ = step([*lake, "env", "lean", "--run", str(HERE / "lean-analysis.lean"),
-                                        "audit", *(["--freeze"] if freeze else []), str(module_list)])
+                                        "audit", *(["--freeze"] if freeze else []), str(module_list)], label="audit")
         audit = lines(output)
         if not any(AUDITED.fullmatch(line) for line in audit):
             audit_status = 1
@@ -425,7 +426,7 @@ def checked(project, toolchain, files, freeze, out, work):
         replay_list = work / "replay-modules"
         replay_list.write_text("".join(module + "\n" for module in sorted(replayed)), encoding="utf-8")
         replay_status, output, _ = step([*lake, "env", "lean", str(HERE / "lean-replay.lean")],
-                                        env=os.environ | {"AFV_REPLAY_MODULES": str(replay_list)})
+                                        env=os.environ | {"AFV_REPLAY_MODULES": str(replay_list)}, label="replay")
         replay = "failed" if replay_status else "passed"
         if replay == "failed":
             out(f"FAIL {scope}: kernel replay rejected a built module")

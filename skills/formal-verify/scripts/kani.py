@@ -81,6 +81,11 @@ class CargoMetadata:
     packages: tuple
 
 
+def tag_cache(directory):
+    """Mark directory with a CACHEDIR.TAG, as Cargo marks its build directories, so staged crate copies omit it."""
+    (directory / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n", encoding="ascii")
+
+
 @dataclass
 class CrateSources:
     roots: set
@@ -91,7 +96,7 @@ class CrateSources:
         anchor = Path(os.path.commonpath(self.roots))
         work = work.resolve()
         # Other mutations can stage into the same workspace-local temporary root.
-        (work / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n", encoding="ascii")
+        tag_cache(work)
         destination = work / "source"
 
         def ignore(directory, names):
@@ -138,6 +143,9 @@ class Kani:
             "RUSTUP_TOOLCHAIN": str((bundle / "toolchain").resolve()),
             "PATH": search_path(os.environ.get("PATH"), bundle / "bin", bundle / "pyroot/bin", bundle / "toolchain/bin"),
             "PYTHONPATH": search_path(os.environ.get("PYTHONPATH"), bundle / "pyroot"),
+            # The mutation runner builds crate copies in one target directory. A copy keeps the original's
+            # modification times, older than the previous mutant's build, so Cargo must compare contents instead.
+            "CARGO_UNSTABLE_CHECKSUM_FRESHNESS": "true",
         }
         # A parent cargo (cargo run, cargo test, a build script) exports its rustup toolchain's
         # lib directory here; the bundled compiler must load only the bundled toolchain.
@@ -153,11 +161,13 @@ class Kani:
         if done.returncode or not done.stdout.startswith(f"Kani Rust Verifier {self.version} (cargo plugin)\n"):
             raise runner.Unavailable(f"UNAVAILABLE Kani {self.version} is required; {remedy}")
 
-    def run(self, *arguments, cwd=None, tmpdir=None):
+    def run(self, *arguments, cwd=None, tmpdir=None, label=None):
+        """Run the driver; with a label, report the elapsed time on stderr as '[kani] <label>: <N>s elapsed'."""
         env = self.env if tmpdir is None else self.env | {"TMPDIR": str(tmpdir)}
         try:
             # The driver selects Cargo mode from argv[0]; the Cargo wrapper can auto-install.
-            return processes.run_captured(["cargo-kani", *arguments], executable=str(self.driver), env=env, cwd=cwd)
+            return processes.run_captured(["cargo-kani", *arguments], executable=str(self.driver), env=env, cwd=cwd,
+                                          label=f"[kani] {label}" if label else None)
         except OSError as error:
             raise CheckError(f"cannot execute Kani: {error}") from error
 
@@ -205,13 +215,14 @@ class Kani:
         return sources
 
 
-def invoke(crate, work, kani, *arguments, cwd=None):
+def invoke(crate, work, kani, *arguments, cwd=None, label=None):
     # Kani's tools, such as goto-cc, write their own temporary files to TMPDIR. Keep those in the
     # work directory, which the runner removes even when it stops a tool partway.
     tmpdir = work / "tmp"
     tmpdir.mkdir(parents=True, exist_ok=True)
     return kani.run("--manifest-path", str(crate / "Cargo.toml"),
-                    "--target-dir", str(work / "target"), "-Z", "stubbing", *arguments, cwd=cwd or crate, tmpdir=tmpdir)
+                    "--target-dir", str(work / "target"), "-Z", "stubbing", *arguments, cwd=cwd or crate, tmpdir=tmpdir,
+                    label=label)
 
 
 def read_json(path):
@@ -229,7 +240,7 @@ def compiled(crate, work, kani):
     if not (crate / "Cargo.toml").is_file():
         raise CheckError(f"{crate}/Cargo.toml is missing")
     workspace = kani.cargo_metadata(crate).workspace
-    done = invoke(crate, work, kani, "--only-codegen")
+    done = invoke(crate, work, kani, "--only-codegen", label="discovery")
     if done.returncode:
         output = done.stdout + done.stderr
         if "error[E0658]" in output:
@@ -332,7 +343,7 @@ def verify(crate, work, kani, name, bound, *, cwd=None):
                       "-Z", "unstable-options", "--harness-timeout", kani.timeout,
                       "--export-json", str(result_file),
                       "-Z", "concrete-playback", "--concrete-playback", "print",
-                      "--output-format", "regular", cwd=cwd)
+                      "--output-format", "regular", cwd=cwd, label=name)
     except CheckError as error:
         return Outcome(Verdict.INCONCLUSIVE, 0, [str(error)], "")
     output = done.stdout + done.stderr
