@@ -20,7 +20,8 @@ change, and so is an added item whose kind narrows what is checked.
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
                #[kani::stub] with its owning free function, under inline modules. Unsupported owners fail. Added covers and harnesses are allowed.
-               Added assumes and stubs are changes.
+               Added assumes and stubs are changes. Also each harness's body, without its comments, its kani::cover!
+               calls and the whitespace that a reformat can change.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
@@ -351,6 +352,8 @@ class KaniKind:
         lines = differences(entry["surface"], surface, ("assume", "stub"))
         if may_omit_generator_types(entry):
             lines.insert(0, "  previous baseline stored assumptions without distinguishing any_where input types; review the original assumptions and record this file again")
+        if any(name.startswith("harness ") and "body " + name.removeprefix("harness ") not in entry["surface"] for name in entry["surface"]):
+            lines.insert(0, "  previous baseline did not record harness bodies; review each harness body against the original revision and record this file again")
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:

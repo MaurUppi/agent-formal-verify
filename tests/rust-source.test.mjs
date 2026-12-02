@@ -65,3 +65,13 @@ test("after_closing returns the offset after an opener's closer, skipping nested
   assert.equal(python("(a]b)", "rust_source.after_closing(input, 0)"), 5);
   assert.deepEqual(python("{ (", "rust_source.after_closing(input, 0)"), { error: "unbalanced { at offset 0" });
 });
+
+const normalized = (source) => python(source, "rust_source.normalized(input)");
+
+test("normalized drops comments and the whitespace a reformat can change, and keeps apart tokens that would join", () => {
+  assert.equal(normalized("f( a ,\n    b /* c */ ) { x }"), "f(a,b){x}");
+  assert.equal(normalized("let s = r#\"a  b\"# ; // d"), "let s=r#\"a  b\"#;");
+  for (const [apart, joined] of [["a & &b", "a&&b"], ["x < <T as Tr>::C", "x<<T as Tr>::C"], ["a/**/b", "ab"], ["r #x", "r#x"], ["return \"x\"", "return\"x\""]]) {
+    assert.notEqual(normalized(apart), normalized(joined), apart);
+  }
+});
