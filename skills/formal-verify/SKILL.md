@@ -34,7 +34,7 @@ Record the sync commit, the commits read and the answers to two questions in the
 
 Then search for new targets in code no model covers, unless the user asked only to recheck the existing models.
 
-Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. Between processes, search with `rg -w` for `ack`, `lease` and `ttl`, and with `rg -i` for `retry`, `timeout`, `idempoten`, `dedup`, `fencing`, `FOR UPDATE`, `compare_?(and_?)?(swap|set|exchange)`, `webhook` and `consumer`. Classify each hit:
+Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. For protocols between processes, run the [identifier searches](references/helpers.md#find-process-protocols) for acknowledgements, leases, retries and related operations. Classify each hit:
 
 - Model hand-written protocols, including hand-overs, bounded pipelines, queues with ordered output, shutdown, cleanup, retry and lease loops.
 - Leave data-parallel loops over disjoint indices to ThreadSanitizer or the language's race detector, and say so in the reply.
