@@ -1011,6 +1011,20 @@ test("a narrowed input or assumption helper beside a Kani harness is changed", (
   assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
 });
 
+test("a helper beside a harness in a function-local module is recorded", () => {
+  const source = `fn outer() {
+    mod proofs {
+        fn input() -> u8 { kani::any() }
+        #[kani::proof]
+        fn bounded() { assert!(input() < 128); }
+    }
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
+    "changed body outer::proofs::input");
+});
+
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
