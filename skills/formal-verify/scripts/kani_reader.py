@@ -16,7 +16,8 @@ import storage
 from rust_source import RustSource, after_closing, normalized, rust_masks
 from surface import Surface, collapse
 
-KANI_KEY = re.compile(r"(harness |body |(?:assume|cover|stub) .* in )(\S+)( #\d+)?", re.DOTALL)
+# A method's owner holds spaces, such as `proofs::<impl kani::Arbitrary for State>::any`.
+KANI_KEY = re.compile(r"(harness |body |(?:assume|cover|stub) .* in )(.+?)( #\d+)?", re.DOTALL)
 
 
 class RustFunction(NamedTuple):
@@ -25,30 +26,37 @@ class RustFunction(NamedTuple):
     keyword: int
     body: int
     end: int
+    method: bool = False
 
 
-RUST_ITEM = re.compile(r"\b(fn|mod)\s+((?:r#)?\w+)\b")
+RUST_ITEM = re.compile(r"\b(fn|mod)\s+((?:r#)?\w+)\b|\b(impl|trait)\b")
 INCLUDE = re.compile(r"\binclude\s*!$")
 
 
 def rust_functions(mask):
-    """Locate free functions, inline modules, out-of-line `mod name;` declarations and `include!(...)` items outside
-    function bodies; leave macro and other item bodies opaque.
+    """Locate free functions, methods in `impl` and trait blocks outside function bodies, inline modules, out-of-line
+    `mod name;` declarations and `include!(...)` items outside function bodies and those blocks; leave macro and
+    other item bodies opaque, and return the `impl` and trait blocks apart.
 
-    A declaration's or an include's body is its `;`.
+    A method's name puts its block's header between angle brackets, such as `proofs::<impl kani::Arbitrary for
+    State>::any`. A declaration's or an include's body is its `;`.
     """
-    functions, modules, opaque, declarations, includes, counts = [], [], [], [], [], {}
+    functions, modules, opaque, declarations, includes, blocks, counts = [], [], [], [], [], [], {}
 
     def add_include(boundary, header, stop, in_body):
         if not in_body and (include := INCLUDE.search(header)):
             semicolon = re.compile(r"\s*;").match(mask, stop)
             includes.append(RustFunction("include", boundary, boundary + include.start(), semicolon.end() - 1 if semicolon else stop - 1, stop))
 
-    def walk(start, end, namespace=(), in_function=False, in_body=False):
+    def walk(start, end, namespace=(), in_function=False, in_body=False, in_block=False):
         i, boundary, item = start, start, None
         while i < end:
             if match := RUST_ITEM.match(mask, i):
-                item = (match[1], match[2], match.start())
+                # An `impl` after a pending item, such as `fn f() -> impl Trait`, is a type, not a block.
+                if match[3] is None:
+                    item = (match[1], match[2], match.start())
+                elif item is None and not in_body:
+                    item = (match[3], None, match.start())
                 i = match.end()
             elif mask[i] in "([":
                 stop = after_closing(mask, i)
@@ -61,14 +69,18 @@ def rust_functions(mask):
                 stop = after_closing(mask, i)
                 header = mask[boundary:i].rstrip()
                 macro = header.endswith("!") or bool(re.search(r"\bmacro_rules\s*!\s*\w+\s*$", header))
-                if item and not macro:
+                if item and item[0] in ("impl", "trait"):
+                    # A block's items are no module's items, so an include! or mod in it is no route.
+                    blocks.append((i, stop))
+                    walk(i + 1, stop - 1, (*namespace, f"<{normalized(mask[item[2]:i])}>"), in_body=True, in_block=True)
+                elif item and not macro:
                     kind, name, keyword = item
                     qualified = (*namespace, name)
                     if kind == "fn":
                         owner = "::".join(qualified)
                         counts[owner] = counts.get(owner, 0) + 1
                         suffix = f"[{counts[owner]}]" if counts[owner] > 1 else ""
-                        functions.append(RustFunction(owner + suffix, boundary, keyword, i, stop))
+                        functions.append(RustFunction(owner + suffix, boundary, keyword, i, stop, method=in_block))
                     else:
                         modules.append(RustFunction("::".join(qualified), boundary, keyword, i, stop))
                     walk(i + 1, stop - 1, qualified, kind == "fn", in_body or kind == "fn")
@@ -87,7 +99,7 @@ def rust_functions(mask):
                 i += 1
 
     walk(0, len(mask))
-    return functions, modules, opaque, declarations, includes
+    return functions, modules, opaque, declarations, includes, blocks
 
 
 KANI_ATTRIBUTE = r"#\s*\[\s*(?:cfg_attr\s*\(\s*kani\s*,\s*)?kani\s*::\s*"
@@ -231,9 +243,9 @@ HIDDEN_ROUTE = re.compile(r"\bmod\s+(?:\$\w+|(?:r#)?\w+)\s*;|\binclude\s*!\s*[(\
 def parse_rust(path):
     source = rust_masks(path.read_text(encoding="utf-8"))
     mask = source.without_comments_or_strings
-    functions, modules, opaque, declarations, includes = rust_functions(mask)
+    functions, modules, opaque, declarations, includes, blocks = rust_functions(mask)
     hidden = {}
-    for start, end in opaque + [(function.body, function.end) for function in functions]:
+    for start, end in opaque + blocks + [(function.body, function.end) for function in functions]:
         for match in HIDDEN_ROUTE.finditer(mask, start, end):
             stop = match.end() - 1 if match[0].startswith("mod") else after_closing(mask, match.end() - 1)
             route = rust_masks(source.uncommented[match.start():stop])
@@ -484,7 +496,7 @@ def kani_surface(path, reader):
     text, mask = source.uncommented, source.without_comments_or_strings
     if renaming := RENAMING_IMPORT.search(mask):
         raise ValueError(f"{path}: '{collapse(renaming[0])}' brings a Kani assumption, cover, stub, harness or harness attribute in under another name; write each as kani::<name> so the record can read it")
-    functions, modules, opaque, _, _ = rust_functions(mask)
+    functions, modules, opaque, *_ = rust_functions(mask)
     declared = route_label(path, reader.routes(path))
     unread = unread_label(path, reader.unread(path))
 
@@ -492,9 +504,12 @@ def kani_surface(path, reader):
         if not any(start <= position < end for start, end in opaque):
             for function in reversed(functions):
                 if function.start <= position < function.end and (position < function.body if attribute else position > function.body):
+                    # The record reads a harness, its attributes and its stubs only on a free function.
+                    if attribute and function.method:
+                        break
                     return function
         line = mask.count("\n", 0, position) + 1
-        raise ValueError(f"{path}:{line}: cannot identify a function owner; write Kani forms in free functions under inline modules, outside macro definitions and impl or trait bodies")
+        raise ValueError(f"{path}:{line}: cannot identify a function owner; write Kani forms in free functions under inline modules or in methods of impl or trait blocks outside function bodies, outside macro definitions, and put Kani attributes on free functions")
 
     surface = Surface()
     spans, read, covers = [], [], []

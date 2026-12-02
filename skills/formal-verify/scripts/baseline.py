@@ -19,9 +19,10 @@ change, and so is an added item whose kind narrows what is checked.
                items, the file and each out-of-line mod declaration that leads to the file from a crate root, through
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
-               #[kani::stub] with its owning free function, under inline modules. Unsupported owners fail. Added covers and harnesses are allowed.
-               Added assumes and stubs are changes. Also the body of each harness and of each other free function in
-               a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
+               #[kani::stub] with its owning free function, under inline modules, or method in an impl or trait block,
+               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and harnesses are allowed.
+               Added assumes and stubs are changes. Also the body of each harness and of each other free function or
+               method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
                conditions cannot run code, and the whitespace that a reformat can change.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
@@ -337,6 +338,7 @@ class KaniKind:
         entry = model_entry(self.name, surface)
         entry["generator_types"] = True
         entry["helper_bodies"] = True
+        entry["method_bodies"] = True
         notes = [f"  route not read: {route.message}" for route in self.reader.unread(path)]
         # A harness that no longer compiles is recorded from its text alone; compare asks Kani again.
         try:
@@ -359,6 +361,8 @@ class KaniKind:
         # A record's keys cannot show whether it read the functions beside its harnesses, so the entry says so.
         if not entry.get("helper_bodies") and any(name.startswith("body ") and "harness " + name.removeprefix("body ") not in surface for name in surface):
             lines.insert(0, "  previous baseline did not record the functions beside its harnesses; review each of them against the original revision and record this file again")
+        if not entry.get("method_bodies") and any(name.startswith("body ") and "<" in name for name in surface):
+            lines.insert(0, "  previous baseline did not record the methods beside its harnesses; review each of them against the original revision and record this file again")
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
@@ -380,7 +384,7 @@ class KaniKind:
         compiled = entry.get("compiled", [])
         return (isinstance(compiled, list) and all(isinstance(name, str) for name in compiled)
                 and isinstance(entry.get("partial", False), bool) and isinstance(entry.get("generator_types", False), bool)
-                and isinstance(entry.get("helper_bodies", False), bool))
+                and isinstance(entry.get("helper_bodies", False), bool) and isinstance(entry.get("method_bodies", False), bool))
 
     def moved(self, entry, module, new, existing):
         surface, compiled = entry["surface"], entry.get("compiled")
@@ -400,6 +404,8 @@ class KaniKind:
             result["generator_types"] = True
         if all(part.get("helper_bodies") for part in (entry, existing) if part is not None):
             result["helper_bodies"] = True
+        if all(part.get("method_bodies") for part in (entry, existing) if part is not None):
+            result["method_bodies"] = True
         if compiled is not None:
             result["compiled"] = sorted(compiled)
             if partial:
