@@ -17,6 +17,7 @@ suite = Path(__file__).resolve().parents[1]
 root = suite.parent
 sys.path.insert(0, str(root / "skills/formal-verify/scripts"))
 Tlc = importlib.import_module("tlc").Tlc
+filename = f"tla2tools-{Tlc.version}.jar"
 
 
 def source_jar(home):
@@ -57,7 +58,6 @@ def prepare():
     print(stage.name)
 
 
-filename = f"tla2tools-{Tlc.version}.jar"
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["prepare"]:

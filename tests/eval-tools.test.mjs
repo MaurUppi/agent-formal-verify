@@ -10,6 +10,7 @@ import { fixture, removeFixtures, root } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 const jar = "pinned TLC fixture bytes";
+const jarSha256 = createHash("sha256").update(jar).digest("hex");
 const filename = "tla2tools-v1.7.4.jar";
 
 function repository() {
@@ -18,7 +19,7 @@ function repository() {
   mkdirSync(join(dir, "skills/formal-verify/scripts"), { recursive: true });
   writeFileSync(join(dir, "skills/formal-verify/scripts/tlc.py"), `class Tlc:
     version = "v1.7.4"
-    sha256 = "${createHash("sha256").update(jar).digest("hex")}"
+    sha256 = "${jarSha256}"
 `);
   mkdirSync(join(dir, "evals/tla-example"));
   writeFileSync(join(dir, "evals/tla-example/case.yaml"), "name: example\n");
@@ -62,7 +63,7 @@ test("prepared evals survive the scaffold's stripped environment without changin
   assert.equal(readFileSync(join(dir, "home/.cache/tla", filename), "utf8"), jar);
   const provenance = JSON.parse(readFileSync(join(dir, stage, ".tools/tla/provenance.json"), "utf8"));
   assert.equal(provenance.source, realpathSync(join(dir, "custom cache", filename)));
-  assert.equal(provenance.sha256, createHash("sha256").update(jar).digest("hex"));
+  assert.equal(provenance.sha256, jarSha256);
   assert.notEqual(prepare().stdout.trim(), stage);
   writeFileSync(join(dir, stage, ".tools/tla", filename), "tampered jar");
   assert.notEqual(provide(dir, {}, `${stage}/lib/fixture.sh`).status, 0);

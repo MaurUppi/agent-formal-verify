@@ -11,7 +11,11 @@ const cases = [
   ["lean-receive-window", "lean/Model/ReceiveWindow.lean", "lean/Model/ReceiveWindow.statements"],
   ["kani-frame-size", "src/lib.rs", "src/lib.rs"],
 ];
-const trace = (...blocks) => [JSON.stringify({ type: "system", subtype: "init", cwd: "/tmp/work" }), ...blocks.map((block) => JSON.stringify({ type: block.type === "tool_result" ? "user" : "assistant", message: { role: block.type === "tool_result" ? "user" : "assistant", content: [block] } }))].join("\n");
+const event = (block) => {
+  const role = block.type === "tool_result" ? "user" : "assistant";
+  return JSON.stringify({ type: role, message: { role, content: [block] } });
+};
+const trace = (...blocks) => [JSON.stringify({ type: "system", subtype: "init", cwd: "/tmp/work" }), ...blocks.map(event)].join("\n");
 const edit = (path, name = "Edit", id = "edit-1") => ({ type: "tool_use", id, name, input: { file_path: path, old_string: "before", new_string: "after" } });
 const result = (id, content, is_error = false) => ({ tool_use_id: id, type: "tool_result", content, is_error });
 const recordCall = { type: "tool_use", id: "record", name: "Bash", input: { command: "python3 /plugin/scripts/baseline.py record /tmp/baseline.json model" } };
