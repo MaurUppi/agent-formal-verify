@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+Step 1 of the skill now searches for protocols between processes or services, such as retries, timeouts, leases, idempotency keys, queue consumers and webhook handlers, and the TLA+ brief says how to model them: lost, repeated and reordered messages, crashes and timeouts are separate actions injected through constants, a crash keeps only durable state, and a timeout leaves the caller unsure of the outcome. Such a model checks `TypeOK` and the one promise whose break harms a user, and adds a property from a short list, such as at most one effect per request key or at most one lease holder, only when the code makes that promise. The brief now sizes each step to the atomic unit that the code guarantees, such as a critical section, a transaction or a compare-and-swap, so a read and a write without one are two steps, and it lists mutations for these protocols.
+
 ## 0.4.18 - everystate as an optional TLA+ engine, Kani baselines that read methods and report added functions, and elapsed time for Lean mutants
 
 Kani baselines now include helper and method signatures. Changing a generator helper from `fn input() -> u16` to `fn input() -> u8` prints `CHANGED` even when its body stays `{ kani::any() }`. Older records show the added signature on the first comparison.
