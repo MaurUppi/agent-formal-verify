@@ -79,6 +79,10 @@ def rust_functions(mask):
                         i = stop
                         continue
                 if item and item[0] in ("impl", "trait"):
+                    # A braced const argument in the header ends before the next generic argument or closing angle.
+                    if re.compile(r"\s*[,>]").match(mask, stop):
+                        i = stop
+                        continue
                     # A block's items are no module's items, so an include! or mod in it is no route.
                     blocks.append((i, stop))
                     walk(i + 1, stop - 1, (*namespace, f"<{normalized(mask[item[2]:i])}>"), in_body=True, in_block=True)
