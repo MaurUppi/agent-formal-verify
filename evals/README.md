@@ -18,6 +18,16 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
+Mutation replay uses a regex over the full trace, bounded to one successful tool-result string with one
+mutation summary. The prompt requires a separate Bash call for each mutation-runner invocation. Detection from
+one result cannot combine with another result's summary, and a result with multiple summaries earns no credit.
+The grader accepts either JSON key order and tests long traces with the evidence in the middle. It relies on
+the execution contract: it cannot prove that fabricated output came from a checker rather than an echo.
+The result must match the ID of a Bash call that invokes `mutate.py` directly. Supported forms include a bare,
+relative, absolute or quoted helper path, an optional Python 3 interpreter, simple environment assignments and
+a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes and redirects are not credited.
+Reading a previous run's output with `cat` cannot satisfy the criterion.
+
 ## Run
 
 Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.
