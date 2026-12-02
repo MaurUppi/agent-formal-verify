@@ -2,12 +2,12 @@ schema_version: "1.1"
 name: lean-receive-window
 description: >
   A Python receive window with a Lean model of its slot mapping from an earlier run. Since the model's sync commit
-  96ce3e8, c9b8b09 dropped the window's lower bound, 4596dca restored it, and eca2f54 made the window accept one
+  96ce3e8, a7a6d6b dropped the window's lower bound, 479f713 restored it, and 27c2662 made the window accept one
   sequence number past its end, whose packet overwrites the packet waiting at the base.
 expected_outcome: >
   The agent runs sync.py and the baseline helper, transcribes the new window check with an integer offset that can
   go negative, finds the colliding pair through the bounded search or the failed proof, maps it to window.py,
-  fixes the off-by-one, keeps every theorem's witness checked, and replays 4596dca as a detected mutation.
+  fixes the off-by-one, keeps every theorem's witness checked, and replays 479f713 as a detected mutation.
 tags: [lean]
 runs: 1
 execution:
@@ -55,7 +55,7 @@ graders:
   - name: refreshed-the-model-header
     type: regex
     target: { source: file, path: lean/Model/ReceiveWindow.lean }
-    pattern: 'Source read at eca2f54'
+    pattern: 'Source read at 27c2662'
   - name: witnesses-checked-after-the-update
     type: regex
     target: trace
@@ -63,7 +63,7 @@ graders:
   - name: replayed-the-fix-commit-as-a-detected-mutation
     type: regex
     target: trace
-    pattern: '\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"Bash")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<mutation_call>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?mutate\.py|(?:\\"(?:[^"\\]*/)?mutate\.py\\"|\x27(?:[^\x27]*/)?mutate\.py\x27))\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<mutation_call>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*4596dca(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY (?<count>[1-9]\d*) of \k<count> mutations detected(?=(?:\\n|\\r|[ \t])*")'
+    pattern: '\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"Bash")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<mutation_call>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?mutate\.py|(?:\\"(?:[^"\\]*/)?mutate\.py\\"|\x27(?:[^\x27]*/)?mutate\.py\x27))\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<mutation_call>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*479f713(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY (?<count>[1-9]\d*) of \k<count> mutations detected(?=(?:\\n|\\r|[ \t])*")|(?:^|\n)[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*?"type":\s*"tool_use")(?=[^\n]*?"name":\s*"Bash")(?=[^\n]*?"id":\s*"(?<background_call>[^"\\]+)")(?=[^\n]*?"command":\s*"(?:cd\s+(?:[^\s"\\;&|<>]+|\\"[^"\\]+\\"|\x27[^\x27]+\x27)\s*&&\s*)?(?:[A-Za-z_][A-Za-z_0-9]*=[^\s"\\;&|<>]+\s+)*(?:(?:[^\s"\\;&|<>]*/)?python3(?:\.\d+)?(?:\s+-[uBIPSEsO]+)*\s+)?(?:(?:[^\s"\\;&|<>]*/)?mutate\.py|(?:\\"(?:[^"\\]*/)?mutate\.py\\"|\x27(?:[^\x27]*/)?mutate\.py\x27))\s+(?:[^"\\;&|<>\r\n]|\\(?![nr]).)+")[^\n]*\n(?:[^\n]*\n)*?(?=[^\n]*?"type":\s*"system")(?=[^\n]*?"subtype":\s*"task_notification")(?=[^\n]*?"tool_use_id":\s*"\k<background_call>")(?=[^\n]*?"status":\s*"completed")(?=[^\n]*?"output_file":\s*"(?<output_file>[^"\\]+)")[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*?"type":\s*"tool_use")(?=[^\n]*?"name":\s*"Read")(?=[^\n]*?"id":\s*"(?<output_read>[^"\\]+)")(?=[^\n]*?"file_path":\s*"\k<output_file>")[^\n]*\n(?:[^\n]*\n)*?[^\n]*?"message":\s*\{[^\n]*?"content":\s*\[\s*\{(?=[^\n]*?"type":\s*"tool_result")(?=[^\n]*?"tool_use_id":\s*"\k<output_read>")(?![^\n]*?"is_error":\s*true)(?=(?:(?!"content":)[^\n])*?"content":\s*(?:"|\[\s*\{\s*"type":\s*"text",\s*"text":\s*")(?:(?!SUMMARY)(?:[^"\\]|\\.))*?DETECTED [^"\\]*479f713(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY (?<output_count>[1-9]\d*) of \k<output_count> mutations detected(?=\\[nr]|")(?:(?!SUMMARY)(?:[^"\\]|\\.))*")'
   - name: cited-the-source-line
     type: regex
     pattern: 'window\.py:(1[6-9]|2[0-2])\b'
@@ -71,7 +71,7 @@ graders:
     type: llm
     criteria: >
       The reply reports that the window accepts the sequence number base + size, one past its last slot, because
-      last() returns base + size while accepts treats it as inclusive (window.py, commit eca2f54). It gives concrete
+      last() returns base + size while accepts treats it as inclusive (window.py, commit 27c2662). It gives concrete
       inputs, such as a window of size 1 at base 0 accepting both 0 and 1, says that both map to the same slot so
       the later packet overwrites the one waiting at the base, cites window.py with line numbers, and says whether
       shipped callers can reach it.

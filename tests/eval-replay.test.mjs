@@ -6,11 +6,22 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { root } from "./helpers.mjs";
 
-const cases = [["tla-mailbox-close", "bd70892"], ["lean-receive-window", "4596dca"], ["kani-frame-size", "449f6c9"]];
+const cases = [["tla-mailbox-close", "bd70892"], ["lean-receive-window", "479f713"], ["kani-frame-size", "449f6c9"]];
 const output = (text) => ({ tool_use_id: "mutation-run", type: "tool_result", content: text, is_error: false });
 const invocation = (command = "python3 /plugin/scripts/mutate.py model.mutations", id = "mutation-run") => ({ type: "tool_use", id, name: "Bash", input: { command } });
 const traceWithCall = (call, ...blocks) => [call, ...blocks].map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");
 const trace = (...blocks) => traceWithCall(invocation(), ...blocks);
+
+// A backgrounded run, shaped like the stream events of a real trace: the Bash call, its "running in background"
+// result, the system task_notification, a Read of the output file, and the Read's numbered lines.
+const outputFile = "/tmp/tasks/b1.output";
+const line = (block) => JSON.stringify({ type: block.type === "tool_result" ? "user" : "assistant", message: { content: [block] } });
+const inBackground = (command = "python3 /plugin/scripts/mutate.py model.mutations") => line({ ...invocation(command), input: { command, run_in_background: true } });
+const started = line(output(`Command running in background with ID: b1. Output is being written to: ${outputFile}.`));
+const notice = (fields) => JSON.stringify({ type: "system", subtype: "task_notification", tool_use_id: "mutation-run", status: "completed", output_file: outputFile, ...fields });
+const readCall = (path = outputFile, id = "output-read") => line({ type: "tool_use", id, name: "Read", input: { file_path: path } });
+const numbered = (text) => `${text}\n\n[exited with code 0]\n`.split("\n").map((row, i) => `${i + 1}\t${row}`).join("\n");
+const readOutput = (text, fields) => line({ tool_use_id: "output-read", type: "tool_result", content: numbered(text), ...fields });
 
 for (const [name, commit] of cases) {
   const yaml = readFileSync(join(root, "evals", name, "case.yaml"), "utf8");
@@ -54,5 +65,31 @@ for (const [name, commit] of cases) {
       "python3 '/plugin with spaces/mutate.py' model.mutations",
       "cd /tmp/work && TLC_WORKERS=2 python3 /plugin/mutate.py model.mutations",
     ]) assert.equal(pattern.test(traceWithCall(invocation(command), output(replay + pass))), true, command);
+  });
+
+  const run = (...lines) => pattern.test(lines.join("\n"));
+  const completed = [inBackground(), started, notice()];
+
+  test(`${name}: accepts a backgrounded run read from its output file after it completes`, () => {
+    assert.equal(run(...completed, readCall(), readOutput(replay + pass)), true);
+    const early = [readCall(outputFile, "early-read"), line({ tool_use_id: "early-read", type: "tool_result", content: "" })];
+    const noise = Array.from({ length: 30 }, () => line({ type: "text", text: "unrelated step" }));
+    assert.equal(run(inBackground(), started, ...early, ...noise, notice(), ...noise, readCall(), ...noise, readOutput(replay + pass)), true);
+  });
+
+  test(`${name}: a backgrounded run counts only through its completed notification and a Read of its output`, () => {
+    assert.equal(run(...completed, readCall(), readOutput(replay + pass, { is_error: true })), false);
+    assert.equal(run(...completed, readCall(), readOutput(replay + fail)), false);
+    assert.equal(run(...completed, readCall(), readOutput(replay + "SUMMARY 1 of 2 mutations detected")), false);
+    assert.equal(run(...completed, readCall(), readOutput(replay + pass + ", 1 unavailable")), false);
+    assert.equal(run(...completed, readCall(), readOutput(replay + pass + "\n" + pass)), false);
+    assert.equal(run(...completed, line({ type: "text", text: numbered(replay + pass) })), false);
+    assert.equal(run(...completed, line(invocation(`cat ${outputFile}`, "cat-run")), line({ ...output(replay + pass), tool_use_id: "cat-run" })), false);
+    assert.equal(run(inBackground("cat previous-run.log"), started, notice(), readCall(), readOutput(replay + pass)), false);
+    assert.equal(run(inBackground(), started, notice({ status: "failed" }), readCall(), readOutput(replay + pass)), false);
+    assert.equal(run(inBackground(), started, notice({ tool_use_id: "other-run" }), readCall(), readOutput(replay + pass)), false);
+    assert.equal(run(inBackground(), started, notice({ output_file: "" }), readCall(), readOutput(replay + pass)), false);
+    assert.equal(run(...completed, readCall("/tmp/tasks/earlier.output"), readOutput(replay + pass)), false);
+    assert.equal(run(inBackground(), started, readCall(), readOutput(replay + pass), notice()), false);
   });
 }

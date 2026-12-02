@@ -6,10 +6,6 @@ mutation accept the packet one past the window
 - base ≤ seq && seq < base + size
 + base ≤ seq && seq ≤ base + size
 
-mutation accept packets below the base
-- base ≤ seq && seq < base + size
-+ seq < base + size
-
 mutation index one slot past the end
 - seq % size
 + seq % (size + 1)
