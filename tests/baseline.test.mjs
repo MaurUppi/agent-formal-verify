@@ -1004,7 +1004,11 @@ fn valid() {
   const setup = ({ rust: path }) => writeFileSync(path, source);
   assertChanged(recordedThenEdited(setup, "rust",
     rust("    assert!", "    kani::cover!(gate == gate);\n    assert!")), "rust", "changed body valid");
-  for (const condition of ["open", "open || false", "1u8 < 3u8", "'a' != 'z'", '"left" == "right"']) {
+  for (const condition of ['"left" == "right"', 'b"left" == b"right"', 'r#"left"# == "right"']) {
+    assertChanged(recordedThenEdited(setup, "rust",
+      rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust", "changed body valid");
+  }
+  for (const condition of ["open", "open || false", "1u8 < 3u8", "'a' != 'z'", "b'x' != b'y'"]) {
     assertUnchanged(recordedThenEdited(setup, "rust",
       rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust");
   }

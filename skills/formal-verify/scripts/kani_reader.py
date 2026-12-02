@@ -114,9 +114,9 @@ HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
 STATEMENT_END = re.compile(r"\s*;")
-# The mask blanks the contents of Rust string and character literals.
-PRIMITIVE_LITERAL = r"""(?:true|false|-?[0-9]\w*(?:\.[0-9]\w*)?(?:[eE][+-][0-9_]+)?|b?'\s*'|(?:b?r#*|b)?"\s*"#*)"""
-LITERAL_COMPARISON = re.compile(rf"{PRIMITIVE_LITERAL}\s*(?:==|!=|<=|>=|<|>)\s*{PRIMITIVE_LITERAL}")
+# The mask blanks character contents. String comparisons can call stubbed library code.
+SCALAR_LITERAL = r"""(?:true|false|-?[0-9]\w*(?:\.[0-9]\w*)?(?:[eE][+-][0-9_]+)?|b?'\s*')"""
+LITERAL_COMPARISON = re.compile(rf"{SCALAR_LITERAL}\s*(?:==|!=|<=|>=|<|>)\s*{SCALAR_LITERAL}")
 BOOLEAN_NAME = re.compile(r"(?:r#)?[^\W\d]\w*")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
