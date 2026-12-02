@@ -1,6 +1,6 @@
 # TLA+ modelling brief
 
-Follow this brief to model one thread protocol with TLA+ and TLC. Your task gives the source files and line ranges, the threads and shared variables, the model's `<Name>`, the absolute path `<skill-dir>` and any `JAVA` setting. Read the whole of each source file so the model follows the code.
+Follow this brief to model one thread protocol with TLA+ and TLC. Your task gives the source files and line ranges, the threads and shared variables, the model's `<Name>`, the absolute path `<skill-dir>` and any `JAVA`, `TLC_ENGINE` or `EVERYSTATE` setting. Read the whole of each source file so the model follows the code.
 
 ## Files
 
@@ -38,6 +38,7 @@ Write each fact once.
   ```
 
 - Define a guard or expression that two actions or properties share as one operator.
+- Parenthesize `SUBSET`, `UNION` and `DOMAIN` when combined with binary set operators (such as `(UNION S) \cup T`) so the spec parses identically on TLC 1.7.4 and `everystate` (which follows post-2.19 precedence).
 - Keep mutations in the mutations file. The spec has no `Mutation` constant and no branch for a planted bug. When one replacement restores the behaviour before a fix, list it as a mutation instead of adding a constant that switches the fix off.
 
 ## Check
@@ -49,7 +50,7 @@ bash <skill-dir>/scripts/tlc-matrix.sh <absolute-path>/tla/<Name>.matrix
 python3 <skill-dir>/scripts/mutate.py <absolute-path>/tla/<Name>.mutations
 ```
 
-The matrix runner prints PASS or FAIL per run and a SUMMARY line. A failing run prints its error trace, reduced to the variables each step changed. When the user requests an HTML report, set `TLC_HTML_REPORT=<absolute-path>.html` (outside the repository unless requested otherwise) when running `tlc-matrix.sh` to write a self-contained offline HTML report with interactive SVG traces, variable diffs, and copyable Mermaid `stateDiagram-v2` source for failing and `reach` witness traces.
+The matrix runner prints PASS or FAIL per run and a SUMMARY line. A failing run prints its error trace, reduced to the variables each step changed. Set `TLC_ENGINE=everystate` (when `everystate` 0.4.6 or later is prepared) for faster iteration and mutation sweeps without Java; its `SUMMARY` line records `(everystate <version>)`. Follow up with default Java TLC when SANY semantic checks, disk-backed state storage, or an authoritative TLC verdict is required. When the user requests an HTML report, set `TLC_HTML_REPORT=<absolute-path>.html` (outside the repository unless requested otherwise) when running `tlc-matrix.sh` to write a self-contained offline HTML report with engine metadata, interactive SVG traces, variable diffs, and copyable Mermaid `stateDiagram-v2` source for failing and `reach` witness traces.
 
 Each reach check prints its own PASS with the shortest witness length in states and transitions, or FAIL when the model never reaches the state. Witness searches use one worker and ignore deadlock so they can finish exploring a stopped model; `reach:` mutations run with `TLC_WORKERS` because confirming `UNREACHED` explores the full state graph without a witness trace. Attach each `reach` check—especially those paired with `detects reach:<Operator>`—to the smallest boundary `run` that exercises the predicate rather than large fault-injection configurations. The SUMMARY counts reach checks separately; its state total covers ordinary runs only. Use `detects reach:<Operator>` for a mutation that removes a required state. Reach checks do not count as properties for mutation coverage.
 

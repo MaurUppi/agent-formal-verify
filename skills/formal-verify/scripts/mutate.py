@@ -112,6 +112,13 @@ class Result:
     covers: frozenset = frozenset()
 
 
+@dataclass(frozen=True)
+class Prepared:
+    targets: set
+    check: Callable
+    summary_suffix: str = ""
+
+
 def stop(message, status=1):
     print(f"FAIL {message}")
     sys.exit(status)
@@ -215,13 +222,13 @@ def tla_runner(spec, mutations):
             plan.selected(mutation.detects, mutation.only)
         except ValueError as error:
             stop(f"mutation '{mutation.label}': {error}")
-    checker = tlc.Tlc()
+    checker = tlc.engine()
     with tempfile.TemporaryDirectory(prefix="formal-tlc-originals-", dir=storage.ensure_temp_root()) as temporary:
         try:
             plan.check_originals(checker, [(mutation.detects, mutation.only) for mutation in mutations], Path(temporary))
         except ValueError as error:
             stop(str(error))
-    return plan.properties, partial(check_tla, plan, checker)
+    return Prepared(plan.properties, partial(check_tla, plan, checker), checker.summary_suffix)
 
 
 def lean_runner(model, mutations):
@@ -230,7 +237,7 @@ def lean_runner(model, mutations):
     if project is None:
         stop(f"{model} is in no Lake project")
     targets, broken_checks = lean_mutations.prepare(model, project)
-    return targets, partial(check_lean, broken_checks)
+    return Prepared(targets, partial(check_lean, broken_checks))
 
 
 def rust_runner(model, mutations):
@@ -256,7 +263,7 @@ def rust_runner(model, mutations):
         except kani.CheckError as error:
             stop(str(error))
     targets = {name for name, harness in bounds.items() if harness.source == model} | selected
-    return targets, partial(check_rust, model, project, verifier, bounds, sources)
+    return Prepared(targets, partial(check_rust, model, project, verifier, bounds, sources))
 
 
 # Each runner checks the names the mutations detect and that the unmutated model passes the checks they select,
@@ -287,26 +294,27 @@ def main():
         stop(f"no {', '.join(model.name for model in models[:-1])} or {models[-1].name} beside {path}")
     language, text = LANGUAGES[model.suffix], model.read_text(encoding="utf-8")
     mutations = [make_mutation(label, directives, model, text, language) for label, directives in parse(path)]
-    targets, check = language.runner(model, mutations)
+    prepared = language.runner(model, mutations)
     storage.warn_runtime()
     temp_root = storage.ensure_temp_root()
 
     detected, covered = 0, set()
     for mutation in mutations:
         with tempfile.TemporaryDirectory(dir=temp_root) as work:
-            result = check(mutation, Path(work))
+            result = prepared.check(mutation, Path(work))
         if result.verdict is Verdict.ERROR:
             stop(f"mutation '{mutation.label}' did not reach a verdict:\n{result.detail.strip()}")
         detected += result.verdict is Verdict.DETECTED
         covered |= result.covers
         print(f"{result.verdict.value} {mutation.label}" + (f": {result.detail}" if result.detail else ""), flush=True)
-    uncovered = sorted(targets - covered)
+    uncovered = sorted(prepared.targets - covered)
     for name in uncovered:
         print(f"UNCOVERED {name}")
     if model.suffix == ".lean":
         print(LEAN_NOTE)
     print(f"SUMMARY {detected} of {len(mutations)} mutations detected"
-          + (f", {len(uncovered)} properties without a mutation" if uncovered else ""))
+          + (f", {len(uncovered)} properties without a mutation" if uncovered else "")
+          + prepared.summary_suffix)
     return 0 if detected == len(mutations) and not uncovered else 1
 
 

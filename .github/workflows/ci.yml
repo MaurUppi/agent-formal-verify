@@ -105,6 +105,34 @@ jobs:
       - name: Check the examples and their mutations with TLC, Lean and Kani
         run: bash tests/models.sh
 
+  everystate:
+    name: TLA+ examples with everystate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EVERYSTATE_VERSION: v0.4.6
+      EVERYSTATE_SHA256: aa98e9503c5f44e75746a0cbe6521a17f1f31537fef62820beb4550db4d12c9f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned everystate release
+        run: |
+          dir="$RUNNER_TEMP/everystate"
+          mkdir -p "$dir"
+          tarball="$dir/everystate-linux-x64.tar.gz"
+          curl -fL --no-progress-meter --connect-timeout 30 --retry 3 -o "$tarball" \
+            "https://github.com/mattzcarey/everystate/releases/download/$EVERYSTATE_VERSION/everystate-linux-x64.tar.gz"
+          printf '%s  %s\n' "$EVERYSTATE_SHA256" "$tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$dir"
+      - name: Check TLA+ examples and mutations with everystate without Java
+        run: |
+          TLC_ENGINE=everystate \
+            EVERYSTATE="$RUNNER_TEMP/everystate/everystate" \
+            JAVA=/nonexistent \
+            TLC_CACHE=/nonexistent \
+            bash tests/tla-models.sh
+
   # The models job uses the template's pin. Lean 4.20.0 is the oldest pin the
   # helpers support, and it numbers hygienic names and match helpers differently.
   lean-oldest:

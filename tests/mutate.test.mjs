@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { command, elanListsPin, excludes, fakeTlc, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
+import { command, elanListsPin, excludes, fakeEverystate, fakeTlc, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -727,4 +727,55 @@ test("mutate.py flushes each verdict immediately on non-TTY pipes", async () => 
   });
   assert.equal(times.length, 2);
   assert.ok(times[1] - times[0] >= 350, `expected streamed first verdict before delayed second verdict (${times[1] - times[0]}ms)`);
+});
+
+test("mutate.py supports TLC_ENGINE=everystate without Java, passes -lncheck final, accepts named temporal violations, and tags SUMMARY", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\na == x + 1\nb == x + 2\n====\n");
+  writeFileSync(join(dir, "One.matrix"), [
+    "spec One.tla",
+    "check PROPERTIES Ends",
+    "reach Full | n=4",
+    "run n=4 | N=4",
+  ].join("\n") + "\n");
+  writeFileSync(join(dir, "One.mutations"), [
+    "mutation stall", "detects Ends", "- x + 1", "+ x \\* LIVEBUG",
+    "mutation unreached", "detects reach:Full", "- x + 2", "+ x \\* REACHBUG",
+  ].join("\n") + "\n");
+  const es = fakeEverystate(dir, [
+    'printf "%s\\n" "$*" >> "$TASK_TRACE"',
+    'for last; do :; done',
+    'run_dir=$(dirname "$last")',
+    'if grep -q "^INVARIANT Reach" "$run_dir/MC.cfg"; then',
+    '  if ! grep -q REACHBUG "$run_dir/One.tla"; then',
+    '    inv=$(sed -n "s/^INVARIANT //p" "$run_dir/MC.cfg")',
+    '    echo "Error: Invariant $inv is violated by the initial state:"; exit 12',
+    '  fi',
+    '  echo "Model checking completed. No error has been found."; exit 0',
+    'fi',
+    'if grep -q LIVEBUG "$last"; then',
+    '  echo "Error: Temporal property Ends was violated."; exit 13',
+    'fi',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"));
+  const res = run(dir, "mutate.py", [join(dir, "One.mutations")], {
+    TLC_ENGINE: "everystate",
+    EVERYSTATE: es,
+    JAVA: join(dir, "no-such-java"),
+    TLC_CACHE: join(dir, "empty-cache"),
+    TLC_WORKERS: "4",
+  });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(res.stdout, [
+    "DETECTED stall: Ends fails in run 'n=4' (Temporal property Ends was violated)",
+    "DETECTED unreached: reach:Full fails in run 'n=4' (the model never reaches this state)",
+    "SUMMARY 2 of 2 mutations detected (everystate 0.4.6)",
+    "",
+  ].join("\n"));
+  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  assert.equal(calls.length, 4);
+  for (const call of calls) includes(call, "-lncheck final");
+  // Baseline reach uses 1 worker; reach mutation allows TLC_WORKERS.
+  includes(calls[1], "-workers 1");
+  includes(calls[3], "-workers 4");
 });
