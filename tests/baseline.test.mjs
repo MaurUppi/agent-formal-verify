@@ -1247,6 +1247,41 @@ test("reformatting or commenting a Kani harness body is unchanged, and whitespac
   assertChanged(recordedThenEdited(message, "rust", rust('"a b"', '"a  b"')), "rust", claimBody);
 });
 
+test("rustfmt spacing between assignment and borrow compares unchanged with older Kani records", () => {
+  const files = models();
+  edit(files.rust, "assert!(invariant(window, after));", "let borrowed=&after; assert!(invariant(window, *borrowed));");
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  edit(files.rust, "borrowed=&after", "borrowed = &after");
+  assertUnchanged(compared(files), "rust");
+  rewriteStatements(files.record, (record) => {
+    const surface = record.models[files.rust].surface;
+    const item = "body proofs::claim_keeps_invariant";
+    surface[item] = surface[item].replace("borrowed=&after", "borrowed= &after");
+  });
+  assertUnchanged(compared(files), "rust");
+});
+
+test("old method names with a spaced reference type still match their Kani bodies and covers", () => {
+  const files = models();
+  writeFileSync(files.rust, [
+    "struct Input(u8);",
+    "#[cfg(kani)] mod proofs { use super::Input;",
+    "impl From<&Input> for Input { fn from(old: &Input) -> Self { kani::cover!(old.0 == 0); Self(old.0) } }",
+    "#[kani::proof] fn check() { let x = Input(kani::any()); assert_eq!(Input::from(&x).0, x.0); } }",
+  ].join("\n"));
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  rewriteStatements(files.record, (record) => {
+    const surface = record.models[files.rust].surface;
+    const methods = Object.keys(surface).filter((item) => item.includes("From<&Input>"));
+    assert.equal(methods.length, 2);
+    for (const item of methods) {
+      surface[item.replace("From<&Input>", "From< &Input>")] = surface[item];
+      delete surface[item];
+    }
+  });
+  assertUnchanged(compared(files), "rust");
+});
+
 test("a record without harness bodies is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
