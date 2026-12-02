@@ -1523,3 +1523,30 @@ test("an unknown extension and a missing record file are usage errors", () => {
   assert.ok(missing.stdout.includes("does not exist"));
   assert.equal(baseline(files.dir, "frobnicate").status, 2);
 });
+
+test("a Rust helper body starts after const arguments and braced type macros in its signature", () => {
+  const prefix = [
+    "struct Token<const N: usize> { ok: bool }",
+    "trait Limit<const N: usize> {}",
+    "impl Limit<2> for () {}",
+    "macro_rules! token { () => { Token<2> }; }",
+    "#[cfg(kani)] mod proofs { use super::*;",
+  ].join("\n");
+  for (const signature of [
+    "fn input() -> Token<{ 1 + 1 }>",
+    "fn input() -> Token<2> where (): Limit<{ 1 + 1 }>,",
+    "fn input() -> token!{}",
+  ]) {
+    const setup = ({ rust: path }) => writeFileSync(path,
+      prefix + "\n" + signature + " { Token { ok: true } }\n#[kani::proof] fn run() { assert!(input().ok); } }\n");
+    assertChanged(recordedThenEdited(setup, "rust", rust("Token { ok: true }", "Token { ok: false }")),
+      "rust", "changed body proofs::input");
+  }
+});
+
+test("a never-returning Rust helper's block is recorded", () => {
+  const setup = ({ rust: path }) => writeFileSync(path,
+    "#[cfg(kani)] mod proofs { fn stop() -> ! { panic!(\"stop\") } #[kani::proof] fn run() { kani::cover!(true); } }\n");
+  assertChanged(recordedThenEdited(setup, "rust", rust('panic!("stop")', "loop {}")),
+    "rust", "changed body proofs::stop");
+});
