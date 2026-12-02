@@ -1,0 +1,5 @@
+spec Capacity.tla
+check INVARIANT TypeOK
+check INVARIANT WithinCapacity
+reach Filled | clients=2
+run clients=2 capacity=1 | Clients={1,2} Limit=1
