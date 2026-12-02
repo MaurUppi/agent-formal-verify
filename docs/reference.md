@@ -89,6 +89,14 @@ opencode plugin update 'git+https://github.com/michael-denyer/agent-formal-verif
 
 Pin a release in OpenCode by installing `agent-formal-verify@<version>`.
 
+Antigravity has no plugin update command. Pull the checkout you installed from, then uninstall the plugin and install it again:
+
+```shell
+git -C /absolute/path/to/agent-formal-verify pull
+agy plugin uninstall agent-formal-verify
+agy plugin install /absolute/path/to/agent-formal-verify
+```
+
 Tool caches survive plugin updates. Run setup again only if a release introduces a new system prerequisite.
 
 ## Scope and evidence
