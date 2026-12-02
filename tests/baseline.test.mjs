@@ -1159,6 +1159,20 @@ test("a record without the methods beside its harnesses is changed once, and unc
   assertUnchanged(compared(files), "rust");
 });
 
+test("method owners distinguish literal const arguments", () => {
+  const source = `struct Input<const TAG: char>;
+impl Input<'a'> { fn sample() -> u8 { kani::any() } }
+impl Input<'b'> { fn sample() -> u8 { 0 } }
+#[kani::proof]
+fn bounded() { assert!(Input::<'a'>::sample() < 128); }
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  const swap = ({ rust: path }) => writeFileSync(path, source.replace(/impl Input<'([ab])'>/g,
+    (_, tag) => `impl Input<'${tag === "a" ? "b" : "a"}'>`));
+  assertChanged(recordedThenEdited(setup, "rust", swap), "rust",
+    "changed body <impl Input<'a'>>::sample", "changed body <impl Input<'b'>>::sample");
+});
+
 test("a move --module renames the owner of a method beside a harness", () => {
   const files = models();
   anyState(files);
