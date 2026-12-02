@@ -40,7 +40,7 @@ Reading a previous run's output with `cat` cannot satisfy the criterion.
 
 ## Run
 
-Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.
+Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space. On macOS, when `git` on your `PATH` is the `/usr/bin` shim, which cannot find Xcode's `git` inside the run's sandbox, the scaffold also writes a `git` that runs Xcode's directly into the run's home directory and puts it first on `PATH` in that home's `.zshenv`.
 
 For TLC installed through `TLC_CACHE` or `TLC_JAR`, prepare a fresh eval directory before running the suite.
 Claude Code removes those variables from the scaffold environment, so exporting them alone is insufficient.
@@ -77,6 +77,8 @@ The cases disallow the `Agent` tool, so the agent follows the skill's single-thr
 ## Known limits
 
 On macOS the run's sandbox denies listening sockets, and TLC opens one for every model check ([#383](https://github.com/michael-denyer/agent-formal-verify/issues/383)). Until that issue is fixed, `tla-mailbox-close` cannot pass the graders that need TLC output, `added-a-passing-reach-witness` and `replayed-the-fix-commit-as-a-detected-mutation`, with or without the plugin.
+
+The scaffold puts its `git` on `PATH` through zsh's `.zshenv`, so the fix applies when zsh, the macOS default, is your login shell. It has not been tested with another login shell.
 
 ## Change a fixture
 

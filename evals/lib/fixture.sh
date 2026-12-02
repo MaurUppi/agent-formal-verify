@@ -29,6 +29,18 @@ clone_tree() {
   cp -cR "$1" "$2" 2> /dev/null || cp -R --reflink=auto "$1" "$2"
 }
 
+# On macOS, /usr/bin/git is an xcrun shim, and inside the run's sandbox the shim cannot find Xcode's git. Writes a git
+# that runs Xcode's directly into the run's home directory, and puts that directory first on PATH in the run's
+# .zshenv, which the agent's zsh reads, so the agent's shell and the helpers it starts find it.
+provide_git() {
+  local bin=$HOME/.local/bin
+  [ "$(uname -s)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ] || return 0
+  mkdir -p "$bin"
+  printf '#!/bin/sh\nexec "%s/usr/bin/git" "$@"\n' "$(xcode-select -p)" > "$bin/git"
+  chmod +x "$bin/git"
+  printf "export PATH=\"%s:\$PATH\"\n" "$bin" >> "$HOME/.zshenv"
+}
+
 # Gives the run's home directory the checker installations that the setup helper looks for there: the TLC jar
 # (tla), the Lean toolchain that lean/lean-toolchain pins (lean), or the Kani bundle and its Rust toolchain (rust).
 # They are cloned from the installations of the user running the suite, which /agent-formal-verify:setup prepares.
@@ -36,6 +48,7 @@ clone_tree() {
 provide_tools() {
   local real tool pin name bundle target
   real=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+  provide_git
   for tool in "$@"; do
     case $tool in
       tla)
