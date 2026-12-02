@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { assertProcessStopped, command, elanListsPin, excludes, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
+import { assertProcessStopped, command, disconnectProgress, elanListsPin, excludes, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -249,7 +249,7 @@ test("long Lake steps report their elapsed time on stderr without changing stdou
     `sys.argv = ['lean.py', 'check', ${JSON.stringify(project)}]`,
     "sys.exit(lean.main())",
   ].join("; ");
-  const result = spawnSync("python3", ["-B", "-c", script], {
+  const options = {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -261,12 +261,18 @@ test("long Lake steps report their elapsed time on stderr without changing stdou
       TASK_PROJECT: project,
       TASK_DELAY: "0.25",
     },
-  });
+  };
+  const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   for (const label of ["build", "audit", "replay"]) assert.match(result.stderr, new RegExp(`^\\[lean\\] ${label}: \\d+s elapsed$`, "m"));
   includes(result.stdout, "kernel replay passed");
   assert.equal(result.stdout, quick.stdout);
   excludes(quick.stderr, "elapsed");
+
+  const disconnected = disconnectProgress(script, options);
+  assert.match(disconnected.stderr, /\[lean\] build: \d+s elapsed/);
+  assert.equal(disconnected.status, 0, disconnected.stdout);
+  assert.equal(disconnected.stdout, quick.stdout);
 });
 
 test("a non-executable leanchecker still triggers replay through its Lean module", () => {

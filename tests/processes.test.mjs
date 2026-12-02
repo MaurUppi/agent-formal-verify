@@ -9,6 +9,19 @@ import { assertProcessStopped, command, fakeTlc, fixture, includes, isStopped, l
 
 afterEach(removeFixtures);
 
+test("progress follows Python's redirected stderr", () => {
+  const script = [
+    "import contextlib, io, processes",
+    "with contextlib.redirect_stderr(io.StringIO()) as capture:",
+    "    processes.report_progress('checking λ')",
+    "print(capture.getvalue(), end='')",
+  ].join("\n");
+  const result = spawnSync("python3", ["-B", "-c", script], { cwd: scripts, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "checking λ\n");
+  assert.equal(result.stderr, "");
+});
+
 test("SIGTERM stops TLC and the processes it started, cleans temporary directories and ends the runner by SIGTERM", async () => {
   const dir = fixture();
   const customTmp = join(dir, "nested", "signal-tmp");

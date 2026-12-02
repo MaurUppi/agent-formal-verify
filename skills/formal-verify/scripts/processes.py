@@ -229,6 +229,21 @@ def guarded(command, body, **kwargs):
         raise
 
 
+def report_progress(line):
+    """Write a progress line if stderr is available, without changing the checker's exit status."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    with suppress(OSError, ValueError):
+        if stream is sys.__stderr__:
+            # Keep progress out of stderr's buffer: a failed flush there retries at shutdown and sets exit status 120.
+            stream.flush()
+            with open(stream.fileno(), "w", closefd=False, encoding=stream.encoding, errors=stream.errors) as progress:
+                progress.write(line + "\n")
+        else:
+            print(line, file=stream, flush=True)
+
+
 def communicate(process, label=None):
     """Return process.communicate(); with a label, write '<label>: <N>s elapsed' to stderr while the process runs."""
     if label is None or sys.stderr is None:
@@ -242,10 +257,7 @@ def communicate(process, label=None):
         except subprocess.TimeoutExpired:
             now = time.monotonic()
             if now >= next_report:
-                # Callers read an OSError as a command that could not start, so a closed stderr must not raise one.
-                with suppress(OSError):
-                    sys.stderr.write(f"{label}: {int(now - start)}s elapsed\n")
-                    sys.stderr.flush()
+                report_progress(f"{label}: {int(now - start)}s elapsed")
                 next_report = now + PROGRESS_INTERVAL
 
 
