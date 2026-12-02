@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
-import { bundle, command, DRIVER, excludes, fixture, includes, installKani, KANI, logs, python, removeFixtures, run, scripts, TOOLCHAIN, writeJson } from "./helpers.mjs";
+import { bundle, command, disconnectProgress, DRIVER, excludes, fixture, includes, installKani, KANI, logs, python, removeFixtures, run, scripts, TOOLCHAIN, writeJson } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -253,6 +253,17 @@ test("long Kani runs report their elapsed time on stderr without changing stdout
   const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
   assert.equal(silent.status, 0, silent.stdout);
   assert.equal(silent.stdout, quick.stdout);
+
+  const disconnected = disconnectProgress(script, options);
+  assert.match(disconnected.stderr, /\[kani\] discovery: \d+s elapsed/);
+  assert.equal(disconnected.status, 0, disconnected.stdout);
+  assert.equal(disconnected.stdout, quick.stdout);
+
+  writeFileSync(join(dir, "report.json"), readFileSync(join(logs, "kani-failure.json"), "utf8").replaceAll("proofs::failure", name));
+  const failure = disconnectProgress(script, options);
+  assert.equal(failure.status, 1, failure.stdout);
+  includes(failure.stdout, "assertion failed: x < 9");
+  includes(failure.stdout, "SUMMARY 0 of 1 harnesses passed");
 });
 
 test("Kani keeps rustup toolchain libraries a parent cargo exports away from the bundled toolchain", () => {
