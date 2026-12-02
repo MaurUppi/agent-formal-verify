@@ -1089,6 +1089,21 @@ test("a helper beside a harness in a function-local module is recorded", () => {
     "changed body outer::proofs::input");
 });
 
+test("an added proof cannot replace a function used by a recorded harness", () => {
+  const source = `fn validate() { assert!(false); }
+mod proofs {
+    use super::*;
+    #[kani::proof]
+    fn bounded() { let _label = "unused"; let check = validate; check(); kani::cover!(true); }
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  const add = (name) => rust("    use super::*;",
+    `    use super::*;\n    #[kani::proof]\n    fn ${name}() { kani::cover!(true); }`);
+  assertChanged(recordedThenEdited(setup, "rust", add("r#validate")), "rust", "added body proofs::r#validate");
+  assertUnchanged(recordedThenEdited(setup, "rust", add("unused")), "rust");
+});
+
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
