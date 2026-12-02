@@ -53,6 +53,7 @@ if __name__ == "__main__":
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, signal.SIG_DFL)
 
+import contextlib
 import sys
 import tempfile
 from collections.abc import Callable
@@ -187,13 +188,17 @@ def check_lean(broken_checks, mutation, work):
     return Result(Verdict.DETECTED, "proof/check fails: " + "; ".join(failures), frozenset(failures))
 
 
-def check_rust(model, project, verifier, bounds, sources, mutation, work):
-    """Run Kani on the named harness in a mutated copy of the crate; the mutation covers that harness."""
+def check_rust(model, project, verifier, bounds, sources, kani_work, mutation, work):
+    """Run Kani on the named harness in a mutated copy of the crate; the mutation covers that harness.
+
+    Each mutation stages a fresh copy into work, and Kani builds every copy in kani_work's target directory,
+    so the dependencies compile once per run.
+    """
     copy = sources.stage(project, work)
     covers = frozenset({mutation.detects})
     (copy / model.relative_to(project)).write_text(mutation.apply(), encoding="utf-8")
     # Cargo resolves configuration from cwd, including paths outside the copied packages.
-    outcome = kani.verify(copy, work, verifier, mutation.detects, bounds[mutation.detects].unwind, cwd=project)
+    outcome = kani.verify(copy, kani_work, verifier, mutation.detects, bounds[mutation.detects].unwind, cwd=project)
     if outcome.verdict is kani.Verdict.PASS:
         return Result(Verdict.MISSED, covers=covers)
     if outcome.verdict is kani.Verdict.REFUTED:
@@ -205,7 +210,7 @@ def project_root(model, *markers):
     return next((parent for parent in model.parents if any((parent / marker).is_file() for marker in markers)), None)
 
 
-def tla_runner(spec, mutations):
+def tla_runner(spec, mutations, run):
     """Preserve the execution plan of every matching spec section, check TLC once, and pass the unmutated
     spec on every run the mutations select."""
     matrix = spec.with_suffix(".matrix")
@@ -232,7 +237,7 @@ def tla_runner(spec, mutations):
     return Prepared(plan.properties, partial(check_tla, plan, checker), checker.summary_suffix)
 
 
-def lean_runner(model, mutations):
+def lean_runner(model, mutations, run):
     """Target the frozen theorems that Lean finds public in the source, including their namespaces."""
     project = project_root(model, "lakefile.toml", "lakefile.lean")
     if project is None:
@@ -241,34 +246,37 @@ def lean_runner(model, mutations):
     return Prepared(targets, partial(check_lean, broken_checks))
 
 
-def rust_runner(model, mutations):
+def rust_runner(model, mutations, run):
+    """Discover the harnesses and check the unmutated crate in a Kani work directory that the mutations reuse."""
     project = project_root(model, "Cargo.toml")
     if project is None:
         stop(f"{model} is in no Rust crate")
     verifier = kani.Kani()
-    with tempfile.TemporaryDirectory(prefix="formal-kani-discover-", dir=storage.ensure_temp_root()) as temporary:
-        work = Path(temporary)
-        try:
-            bounds = kani.discover(project, work, verifier)
-            sources = verifier.crate_sources(project)
-            for mutation in mutations:
-                if mutation.detects not in bounds:
-                    stop(f"mutation '{mutation.label}': unknown harness '{mutation.detects}'")
-            selected = {mutation.detects for mutation in mutations}
-            kani.reject_should_panic(bounds, sorted(selected))
-            for name in sorted(selected):
-                outcome = kani.verify(project, work, verifier, name, bounds[name].unwind)
-                if outcome.verdict is not kani.Verdict.PASS:
-                    stop(f"unmutated Rust harness '{name}' did not pass: "
-                         + "; ".join(outcome.failures) + "\n" + outcome.output)
-        except kani.CheckError as error:
-            stop(str(error))
+    work = Path(run.enter_context(tempfile.TemporaryDirectory(prefix="formal-kani-", dir=storage.ensure_temp_root())))
+    # A temporary root inside the crate holds this directory while the mutations stage copies of the crate.
+    kani.tag_cache(work)
+    try:
+        bounds = kani.discover(project, work, verifier)
+        sources = verifier.crate_sources(project)
+        for mutation in mutations:
+            if mutation.detects not in bounds:
+                stop(f"mutation '{mutation.label}': unknown harness '{mutation.detects}'")
+        selected = {mutation.detects for mutation in mutations}
+        kani.reject_should_panic(bounds, sorted(selected))
+        for name in sorted(selected):
+            outcome = kani.verify(project, work, verifier, name, bounds[name].unwind)
+            if outcome.verdict is not kani.Verdict.PASS:
+                stop(f"unmutated Rust harness '{name}' did not pass: "
+                     + "; ".join(outcome.failures) + "\n" + outcome.output)
+    except kani.CheckError as error:
+        stop(str(error))
     targets = {name for name, harness in bounds.items() if harness.source == model} | selected
-    return Prepared(targets, partial(check_rust, model, project, verifier, bounds, sources))
+    return Prepared(targets, partial(check_rust, model, project, verifier, bounds, sources, work))
 
 
 # Each runner checks the names the mutations detect and that the unmutated model passes the checks they select,
 # then returns the names they must cover and a check for one mutation.
+# A runner can enter a temporary directory into run, an ExitStack that closes after the last mutation.
 # A TLA+ or Rust mutation covers the name it detects; a Lean mutation covers the theorems that fail on it.
 LANGUAGES = {
     ".tla": Language("TLA+", needs_detects=True, takes_only=True, runner=tla_runner),
@@ -295,19 +303,20 @@ def main():
         stop(f"no {', '.join(model.name for model in models[:-1])} or {models[-1].name} beside {path}")
     language, text = LANGUAGES[model.suffix], model.read_text(encoding="utf-8")
     mutations = [make_mutation(label, directives, model, text, language) for label, directives in parse(path)]
-    prepared = language.runner(model, mutations)
-    storage.warn_runtime()
-    temp_root = storage.ensure_temp_root()
+    with contextlib.ExitStack() as run:
+        prepared = language.runner(model, mutations, run)
+        storage.warn_runtime()
+        temp_root = storage.ensure_temp_root()
 
-    detected, covered = 0, set()
-    for mutation in mutations:
-        with tempfile.TemporaryDirectory(dir=temp_root) as work:
-            result = prepared.check(mutation, Path(work))
-        if result.verdict is Verdict.ERROR:
-            stop(f"mutation '{mutation.label}' did not reach a verdict:\n{result.detail.strip()}")
-        detected += result.verdict is Verdict.DETECTED
-        covered |= result.covers
-        print(f"{result.verdict.value} {mutation.label}" + (f": {result.detail}" if result.detail else ""), flush=True)
+        detected, covered = 0, set()
+        for mutation in mutations:
+            with tempfile.TemporaryDirectory(dir=temp_root) as work:
+                result = prepared.check(mutation, Path(work))
+            if result.verdict is Verdict.ERROR:
+                stop(f"mutation '{mutation.label}' did not reach a verdict:\n{result.detail.strip()}")
+            detected += result.verdict is Verdict.DETECTED
+            covered |= result.covers
+            print(f"{result.verdict.value} {mutation.label}" + (f": {result.detail}" if result.detail else ""), flush=True)
     uncovered = sorted(prepared.targets - covered)
     for name in uncovered:
         print(f"UNCOVERED {name}")
