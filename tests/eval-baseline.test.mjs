@@ -58,6 +58,20 @@ for (const [name, model, baseline] of cases) {
     assert.equal(passes(edit(model), result("edit-1", "Edit failed", true), recorded, edit(model, "Edit", "edit-2"), updated("edit-2")), true);
   });
 
+  test(`${name}: retains every fixture edit surface`, () => {
+    const surfaces = name === "tla-mailbox-close" ? [model, baseline] : [model];
+    for (const surface of surfaces) {
+      for (const tool of ["Edit", "Write"]) {
+        for (const path of [surface, `./${surface}`, `/tmp/work/${surface}`]) {
+          assert.equal(passes(recorded, edit(path, tool), updated()), true, `record then ${path}`);
+          assert.equal(passes(edit(path, tool), updated(), recorded, edit(model, tool, "edit-2"), updated("edit-2")), false, `${path} before record result`);
+          assert.equal(pattern.test(trace(edit(path, tool), updated(), recordCall, recorded, edit(model, tool, "edit-2"), updated("edit-2"))), false, `${path} before record call`);
+          assert.equal(passes(edit(path, tool), result("edit-1", "failed", true), recorded, edit(model, tool, "edit-2"), updated("edit-2")), true, `failed ${path} before record`);
+        }
+      }
+    }
+  });
+
   test(`${name}: requires the record in a tool result and a model edit after it`, () => {
     assert.equal(passes(), false);
     assert.equal(passes(recorded), false);
