@@ -81,6 +81,11 @@ class CargoMetadata:
     packages: tuple
 
 
+def tag_cache(directory):
+    """Mark directory with a CACHEDIR.TAG, as Cargo marks its build directories, so staged crate copies omit it."""
+    (directory / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n", encoding="ascii")
+
+
 @dataclass
 class CrateSources:
     roots: set
@@ -91,7 +96,7 @@ class CrateSources:
         anchor = Path(os.path.commonpath(self.roots))
         work = work.resolve()
         # Other mutations can stage into the same workspace-local temporary root.
-        (work / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n", encoding="ascii")
+        tag_cache(work)
         destination = work / "source"
 
         def ignore(directory, names):
@@ -138,6 +143,9 @@ class Kani:
             "RUSTUP_TOOLCHAIN": str((bundle / "toolchain").resolve()),
             "PATH": search_path(os.environ.get("PATH"), bundle / "bin", bundle / "pyroot/bin", bundle / "toolchain/bin"),
             "PYTHONPATH": search_path(os.environ.get("PYTHONPATH"), bundle / "pyroot"),
+            # The mutation runner builds crate copies in one target directory. A copy keeps the original's
+            # modification times, older than the previous mutant's build, so Cargo must compare contents instead.
+            "CARGO_UNSTABLE_CHECKSUM_FRESHNESS": "true",
         }
         # A parent cargo (cargo run, cargo test, a build script) exports its rustup toolchain's
         # lib directory here; the bundled compiler must load only the bundled toolchain.

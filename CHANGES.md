@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Rust mutation runner now builds the crate for discovery, for the unmutated checks and for every mutation in one Cargo target directory, so Kani compiles the crate's dependencies once per run rather than once per mutation. Each mutation still checks a fresh copy of the crate. The target directory is in a temporary directory that the runner removes when it ends, including when `SIGTERM`, `SIGINT` or `SIGHUP` stops it. A copy keeps the modification times of the original files, which can be older than the previous mutant's build, so Kani's Cargo now compares file contents to decide what to rebuild. By modification times alone, such a copy would reuse the mutant's build.
+
 The Rust checker, the mutation runner's Kani checks and the Lean checker now report long runs on `stderr` as the TLA+ matrix runner does. After fifteen seconds, and every thirty seconds after that, they write `[kani] discovery: <N>s elapsed` while Kani builds the crate and `[kani] <harness>: <N>s elapsed` while Kani checks a harness. The Lean checker writes `[lean] build: <N>s elapsed`, and the same for `audit` and `replay`. The printed results on `stdout` and the exit status do not change. Before this change, a cold Kani build or a long Lake build printed nothing until it finished.
 
 ## 0.4.16 - Kani harness and helper bodies in the baseline
