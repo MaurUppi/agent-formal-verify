@@ -457,8 +457,8 @@ def _trace_card(idx: int, result: object) -> str:
     ])
 
 
-def render_html(matrix_name: str, results: list, summary: str, *, only: str = "", generated_at: str | None = None) -> str:
-    """Render a complete, self-contained HTML5 report for a TLC matrix run."""
+def render_html(matrix_name: str, results: list, summary: str, *, only: str = "", engine: str = "", generated_at: str | None = None) -> str:
+    """Render a complete, self-contained HTML5 report for a TLA+ matrix run."""
     # A file name argument that is not UTF-8 arrives with lone surrogates, which the UTF-8 page cannot hold.
     matrix_name = os.fsencode(matrix_name).decode("utf-8", "replace")
     timestamp = generated_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -466,7 +466,16 @@ def render_html(matrix_name: str, results: list, summary: str, *, only: str = ""
     overall = "FAIL" if has_failure else "PASS"
     overall_cls = "badge-fail" if has_failure else "badge-pass"
     total_s = sum(r.duration_s for r in results)
-    filter_html = f"<span>Filter: <code>{_esc(only)}</code></span>" if only else ""
+    engine_title = "everystate" if engine.startswith("everystate") else "TLC"
+    meta_items = []
+    if engine:
+        meta_items.append(f"        <span>Engine: <code>{_esc(engine)}</code></span>")
+    meta_items.extend([
+        f"        <span>Total duration: <strong>{total_s:.2f}s</strong></span>",
+        f"        <span>Generated (UTC): <code>{_esc(timestamp)}</code></span>",
+    ])
+    if only:
+        meta_items.append(f"        <span>Filter: <code>{_esc(only)}</code></span>")
     rows_html = "\n".join(_table_row(idx, r) for idx, r in enumerate(results))
     trace_cards = [_trace_card(idx, r) for idx, r in enumerate(results) if r.trace is not None and bool(r.trace.steps)]
     traces_html = "\n".join(trace_cards) if trace_cards else '<p class="empty-note">There are no counter-example or witness traces for this run.</p>'
@@ -476,21 +485,19 @@ def render_html(matrix_name: str, results: list, summary: str, *, only: str = ""
         "<head>",
         '  <meta charset="utf-8">',
         '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"  <title>TLC Report — {_esc(matrix_name)}</title>",
+        f"  <title>{engine_title} Report — {_esc(matrix_name)}</title>",
         f"  <style>{_STYLE}</style>",
         "</head>",
         "<body>",
         '  <main class="page">',
         '    <section class="card">',
         '      <div class="header-top">',
-        f"        <h1>TLC Matrix Report: {_esc(matrix_name)}</h1>",
+        f"        <h1>{engine_title} Matrix Report: {_esc(matrix_name)}</h1>",
         f'        <span class="badge {overall_cls}">{overall}</span>',
         "      </div>",
         f"      <p>{_esc(summary)}</p>",
         '      <div class="meta">',
-        f"        <span>Total duration: <strong>{total_s:.2f}s</strong></span>",
-        f"        <span>Generated (UTC): <code>{_esc(timestamp)}</code></span>",
-        f"        {filter_html}",
+        *meta_items,
         "      </div>",
         "    </section>",
         '    <section class="card">',
@@ -509,8 +516,8 @@ def render_html(matrix_name: str, results: list, summary: str, *, only: str = ""
     ])
 
 
-def write_html(path: Path, matrix_name: str, results: list, summary: str, *, only: str = "") -> Path:
+def write_html(path: Path, matrix_name: str, results: list, summary: str, *, only: str = "", engine: str = "") -> Path:
     """Render the HTML report and write it atomically to path."""
     target = Path(path)
-    runner.atomic_write(target, render_html(matrix_name, results, summary, only=only))
+    runner.atomic_write(target, render_html(matrix_name, results, summary, only=only, engine=engine))
     return target

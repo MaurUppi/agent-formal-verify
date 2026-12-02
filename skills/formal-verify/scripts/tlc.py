@@ -17,16 +17,19 @@ Matrix file, one directive per line (# starts a comment):
 A malformed directive prints a FAIL line and the runner goes on to the next.
 
 Usage: tlc-matrix.sh <matrix-file> [label-substring]
-  TLC_JAR=<path>     use this existing tla2tools.jar
-  TLC_CACHE=<dir>    where the pinned jar lives (default ~/.cache/tla)
-  JAVA=<path>        the java binary (default: java on PATH)
-  TLC_WORKERS=<n>    TLC worker threads (default auto)
+  TLC_ENGINE=<name>  TLA+ engine: tlc (default) or everystate
+  TLC_JAR=<path>     use this existing tla2tools.jar (tlc engine)
+  TLC_CACHE=<dir>    where the pinned jar lives (default ~/.cache/tla, tlc engine)
+  JAVA=<path>        the java binary (default: java on PATH, tlc engine)
+  EVERYSTATE=<path>  the everystate binary (default: everystate on PATH, everystate engine)
+  TLC_WORKERS=<n>    worker threads (default auto)
   TLC_TIMEOUT=<lim>  per-run time limit, e.g. 90s, 30m, 1h (default 60m)
   TLC_HTML_REPORT=<path>  write a self-contained HTML report to this path
 
 Usage: tlc.py ready
-  Checks TLC_TIMEOUT, that Java runs, and that the JAR is the pinned release or the one TLC_JAR names, then reports
-  the temporary directory's free space as storage.py report does. setup.sh tla runs it.
+  Checks TLC_ENGINE, TLC_TIMEOUT, and the selected engine (Java and the pinned or supplied JAR for tlc;
+  everystate 0.4.6 or later for everystate), then reports the temporary directory's free space as
+  storage.py report does. setup.sh tla runs it.
 """
 from __future__ import annotations
 
@@ -180,7 +183,63 @@ def _read_progress(log_path, offset, partial):
     return new_offset, new_partial, latest
 
 
-class Tlc:
+EVERYSTATE_VERSION = re.compile(r"^everystate (\d+)\.(\d+)\.(\d+)$")
+
+
+class _Engine:
+    """Shared timeout, worker, disk-warning and watched-run logic for TLA+ engines."""
+    name = "TLC"
+    log_tag = "tlc"
+    summary_suffix = ""
+    label = ""
+    ready_line = ""
+
+    def __init__(self):
+        timeout_raw = os.environ.get("TLC_TIMEOUT", "").strip() or DEFAULT_TIMEOUT
+        self.limit, self.timeout_seconds = runner.parse_limit("TLC_TIMEOUT", timeout_raw, "run time limit", "sixty minutes")
+        self.workers = os.environ.get("TLC_WORKERS") or "auto"
+        self._warned_disk = False
+
+    def _run_watched(self, command, log, progress_label=""):
+        if not self._warned_disk:
+            self._warned_disk = True
+            storage.warn_runtime()
+        start = time.monotonic()
+        deadline = start + self.timeout_seconds
+
+        def watch(process):
+            """Wait for the checker, report its progress and stop it at the deadline; return its status and whether it timed out."""
+            next_report = start + PROGRESS_DELAY
+            offset, partial, latest = 0, "", ""
+            while True:
+                now = time.monotonic()
+                remaining = deadline - now
+                if remaining <= 0:
+                    processes.stop_process(process)
+                    return process.returncode, True
+                if now >= next_report:
+                    offset, partial, found = _read_progress(log, offset, partial)
+                    if found:
+                        latest = found
+                    elapsed = int(now - start)
+                    prefix = f"[{self.log_tag}] {progress_label}: " if progress_label else f"[{self.log_tag}] "
+                    body = f"{elapsed}s elapsed: {latest}" if latest else f"{elapsed}s elapsed"
+                    sys.stderr.write(f"{prefix}{body}\n")
+                    sys.stderr.flush()
+                    next_report = now + PROGRESS_INTERVAL
+                wait_for = min(remaining, max(0.05, next_report - time.monotonic()))
+                try:
+                    process.wait(timeout=wait_for)
+                    return process.returncode, False
+                except subprocess.TimeoutExpired:
+                    continue
+
+        with log.open("w", encoding="utf-8") as stream:
+            returncode, timed_out = processes.guarded(command, watch, stdout=stream, stderr=subprocess.STDOUT)
+        return returncode, read_raw(log), timed_out
+
+
+class Tlc(_Engine):
     """The pinned TLC, checked once. Nothing here downloads it."""
     version = "v1.7.4"
     sha256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
@@ -192,8 +251,7 @@ class Tlc:
         return Path(os.environ.get("TLC_CACHE") or Path.home() / ".cache/tla") / f"tla2tools-{cls.version}.jar"
 
     def __init__(self):
-        timeout_raw = os.environ.get("TLC_TIMEOUT", "").strip() or DEFAULT_TIMEOUT
-        self.limit, self.timeout_seconds = runner.parse_limit("TLC_TIMEOUT", timeout_raw, "run time limit", "sixty minutes")
+        super().__init__()
         self.java = os.environ.get("JAVA") or "java"
         try:
             # The JVM prints in the platform encoding, which need not be UTF-8.
@@ -217,24 +275,30 @@ class Tlc:
         if status and "TLC - provides model checking" not in output:
             raise runner.Unavailable(f"UNAVAILABLE tlc2.TLC cannot run from {self.jar}; save a working JAR from {self.release} "
                                      f"or set TLC_JAR\n{output.rstrip()}")
-        self.workers = os.environ.get("TLC_WORKERS") or "auto"
-        self._warned_disk = False
+        # The TLC version in the help banner and the tla2tools release tag use different numbering.
+        banner = re.search(r"^\s*(?:TLC - provides model checking[^\n]*? - Version |TLC2 Version )([0-9][\w.+-]*)", output, re.MULTILINE)
+        checker = f"TLC {banner[1]}" if banner else "TLC"
+        jar_source = "custom JAR" if supplied else f"tla2tools {self.version}"
+        if supplied and not banner:
+            jar_source += f", version unreported, sha256 {self._jar_digest()}"
+        self.label = f"{checker} ({jar_source})"
+        self.ready_line = f"READY TLC {self.jar}"
+
+    def _jar_digest(self):
+        try:
+            return hashlib.sha256(Path(self.jar).read_bytes()).hexdigest()
+        except OSError as error:
+            raise runner.Unavailable(f"UNAVAILABLE cannot read {self.jar}; check its permissions") from error
 
     def _check_pinned_jar(self):
         if not Path(self.jar).is_file():
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} is missing; save tla2tools.jar from {self.release} there, or set TLC_JAR")
-        try:
-            got = hashlib.sha256(Path(self.jar).read_bytes()).hexdigest()
-        except OSError as error:
-            raise runner.Unavailable(f"UNAVAILABLE cannot read {self.jar}; check its permissions") from error
+        got = self._jar_digest()
         if got != self.sha256:
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} has sha256 {got}, want {self.sha256}")
 
     def run(self, directory, module, config, reach, workers=None, progress_label=""):
         """Run TLC on module in directory with config; return (exit_status, log, timed_out)."""
-        if not self._warned_disk:
-            self._warned_disk = True
-            storage.warn_runtime()
         log = directory / "tlc.log"
         (directory / "MC.cfg").write_text(config, encoding="utf-8")
         chosen_workers = workers if workers is not None else ("1" if reach else self.workers)
@@ -244,39 +308,71 @@ class Tlc:
         command = [self.java, "-XX:+UseParallelGC", f"-Djava.io.tmpdir={java_tmp}", "-cp", self.jar, "tlc2.TLC", "-workers", chosen_workers,
                    *(["-deadlock"] if reach else []), "-cleanup", "-metadir", str(directory / "states"),
                    "-config", str(directory / "MC.cfg"), str(directory / f"{module}.tla")]
-        start = time.monotonic()
-        deadline = start + self.timeout_seconds
+        return self._run_watched(command, log, progress_label)
 
-        def watch(process):
-            """Wait for TLC, report its progress and stop it at the deadline; return its status and whether it timed out."""
-            next_report = start + PROGRESS_DELAY
-            offset, partial, latest = 0, "", ""
-            while True:
-                now = time.monotonic()
-                remaining = deadline - now
-                if remaining <= 0:
-                    processes.stop_process(process)
-                    return process.returncode, True
-                if now >= next_report:
-                    offset, partial, found = _read_progress(log, offset, partial)
-                    if found:
-                        latest = found
-                    elapsed = int(now - start)
-                    prefix = f"[tlc] {progress_label}: " if progress_label else "[tlc] "
-                    body = f"{elapsed}s elapsed: {latest}" if latest else f"{elapsed}s elapsed"
-                    sys.stderr.write(f"{prefix}{body}\n")
-                    sys.stderr.flush()
-                    next_report = now + PROGRESS_INTERVAL
-                wait_for = min(remaining, max(0.05, next_report - time.monotonic()))
-                try:
-                    process.wait(timeout=wait_for)
-                    return process.returncode, False
-                except subprocess.TimeoutExpired:
-                    continue
 
-        with log.open("w", encoding="utf-8") as stream:
-            returncode, timed_out = processes.guarded(command, watch, stdout=stream, stderr=subprocess.STDOUT)
-        return returncode, read_raw(log), timed_out
+class Everystate(_Engine):
+    """The native everystate engine, checked once. Nothing here downloads it."""
+    name = "everystate"
+    log_tag = "everystate"
+    min_version = (0, 4, 6)
+    min_version_text = "0.4.6"
+    release = "https://github.com/mattzcarey/everystate/releases/tag/v0.4.6"
+    remedy = (
+        f"install everystate {min_version_text} or later from {release} "
+        "(or with Homebrew, Cargo or npm) and set EVERYSTATE if it is not on PATH"
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.binary = os.environ.get("EVERYSTATE", "").strip() or "everystate"
+        try:
+            probe = processes.run_captured([self.binary, "--version"], errors="replace")
+            status, stdout, stderr = probe.returncode, probe.stdout, probe.stderr
+        except OSError as error:
+            raise runner.Unavailable(f"UNAVAILABLE {self.binary} cannot run: {error}; {self.remedy}") from error
+        output = (stdout + stderr).strip()
+        if status:
+            detail = f"\n{output}" if output else ""
+            raise runner.Unavailable(f"UNAVAILABLE {self.binary} --version failed; {self.remedy}{detail}")
+        first_line = next((line.strip() for line in stdout.splitlines() if line.strip()), "")
+        match = EVERYSTATE_VERSION.fullmatch(first_line)
+        if not match:
+            detail = f"\n{output}" if output else ""
+            raise runner.Unavailable(f"UNAVAILABLE {self.binary} did not report an everystate version; {self.remedy}{detail}")
+        parsed = tuple(int(part) for part in match.groups())
+        self.version = ".".join(match.groups())
+        if parsed < self.min_version:
+            raise runner.Unavailable(f"UNAVAILABLE {self.binary} is everystate {self.version}, want {self.min_version_text} or later; {self.remedy}")
+        self.resolved_binary = shutil.which(self.binary) or self.binary
+        self.label = f"everystate {self.version}"
+        self.summary_suffix = f" ({self.label})"
+        self.ready_line = f"READY everystate {self.version} {self.resolved_binary}"
+
+    def run(self, directory, module, config, reach, workers=None, progress_label=""):
+        """Run everystate on module in directory with config; return (exit_status, log, timed_out)."""
+        log = directory / "tlc.log"
+        (directory / "MC.cfg").write_text(config, encoding="utf-8")
+        chosen_workers = workers if workers is not None else ("1" if reach else self.workers)
+        # -lncheck final checks temporal properties once on the complete graph instead of at periodic checkpoints.
+        command = [
+            self.binary, "-workers", chosen_workers,
+            *(["-deadlock"] if reach else []),
+            "-lncheck", "final",
+            "-config", str(directory / "MC.cfg"),
+            str(directory / f"{module}.tla"),
+        ]
+        return self._run_watched(command, log, progress_label)
+
+
+def engine():
+    """Return the selected TLA+ engine from TLC_ENGINE (default: tlc)."""
+    raw = os.environ.get("TLC_ENGINE", "").strip()
+    if not raw or raw == "tlc":
+        return Tlc()
+    if raw == "everystate":
+        return Everystate()
+    raise runner.Unavailable(f"UNAVAILABLE TLC_ENGINE={raw!r} is not supported; use 'tlc' or 'everystate'")
 
 
 class Outcome(Enum):
@@ -298,9 +394,9 @@ class Violation:
     initial: bool
 
 
-# TLC names the property it found violated in one of these lines; a temporal violation names none.
+# TLC 2.19 prints "Temporal properties were violated."; newer TLC names the violated property or properties.
 VIOLATION = re.compile(r"Error: (?:(Invariant|Property|Action property) (.+) is violated(\.| by the initial state:)"
-                       r"|(Temporal) properties were violated\.)")
+                       r"|(Temporal) propert(?:ies(?: .+)? were|y .+ was) violated\.)")
 
 
 def violation(error):
@@ -506,7 +602,7 @@ def render(result):
         Outcome.MISSING: f"FAIL {name} {label}: spec {result.detail} not found",
         Outcome.WITNESS: f"PASS {name} reach {operator} {label}: shortest trace {result.detail}",
         Outcome.UNREACHED: f"FAIL {name} reach {operator} {label}: the model never reaches this state",
-        Outcome.INCOMPLETE: f"FAIL {name} reach {operator} {label}: TLC did not complete the reach check",
+        Outcome.INCOMPLETE: f"FAIL {name} reach {operator} {label}: {result.detail or 'TLC did not complete the reach check'}",
         Outcome.NO_RUN: f"FAIL {name} reach {operator}: no run matching '{result.detail}'",
         Outcome.MALFORMED: f"FAIL {result.detail}",
     }[result.outcome]
@@ -543,6 +639,7 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
         config = f"CONSTANTS\n{constants}SPECIFICATION Spec\n"
         if not task.check_deadlock:
             config += "CHECK_DEADLOCK FALSE\n"
+        engine_name = getattr(checker, "name", "TLC")
         if not operator:
             start = time.monotonic()
             status, log, timed_out = checker.run(
@@ -551,7 +648,7 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
             )
             elapsed = time.monotonic() - start
             shutil.rmtree(directory / "states", ignore_errors=True)
-            result = ordinary(name, run, status, log, checker.limit if timed_out else None, traces)
+            result = ordinary(name, run, status, log, checker.limit if timed_out else None, traces, engine_name=engine_name)
             return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed)
         wrapper = f"Reach{uuid.uuid4().hex}"
         invariant = f"{wrapper}Negated"
@@ -564,18 +661,18 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
             reach=True, workers=reach_workers, progress_label=f"{name} reach {operator} {run.label}",
         )
         elapsed = time.monotonic() - start
-        result = witness(name, run, operator, invariant, status, log, checker.limit if timed_out else None, traces)
+        result = witness(name, run, operator, invariant, status, log, checker.limit if timed_out else None, traces, engine_name=engine_name)
         return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
 
 
-def ordinary(name, run, status, log, timeout_limit=None, traces=False):
+def ordinary(name, run, status, log, timeout_limit=None, traces=False, *, engine_name="TLC"):
     if timeout_limit:
         tail = tuple(line for line in log.split("\n") if line.strip())[-10:]
         return Result(Outcome.FAIL, name, run.label,
-                      detail=f"TLC timed out after {timeout_limit}; set TLC_TIMEOUT to change the limit", lines=tail)
+                      detail=f"{engine_name} timed out after {timeout_limit}; set TLC_TIMEOUT to change the limit", lines=tail)
     if status == 0 and "No error has been found" in log:
         found = re.findall(r"[0-9,]* distinct states found", log)
         states = found[-1] if found else ""
@@ -586,11 +683,12 @@ def ordinary(name, run, status, log, timeout_limit=None, traces=False):
                   violation=violation(first), trace=tlc_trace.parse(re.split(r"\r\n|\r|\n", log)) if traces else None)
 
 
-def witness(name, run, operator, invariant, status, log, timeout_limit=None, traces=False):
+def witness(name, run, operator, invariant, status, log, timeout_limit=None, traces=False, *, engine_name="TLC"):
+    incomplete = f"{engine_name} did not complete the reach check"
     if timeout_limit:
         tail = tuple(line for line in log.split("\n") if line.strip())[-10:]
-        return Result(Outcome.INCOMPLETE, name, run.label, operator,
-                      lines=(f"TLC timed out after {timeout_limit}; set TLC_TIMEOUT to change the limit", *tail))
+        return Result(Outcome.INCOMPLETE, name, run.label, operator, detail=incomplete,
+                      lines=(f"{engine_name} timed out after {timeout_limit}; set TLC_TIMEOUT to change the limit", *tail))
     lines = log.split("\n")
     length = 0
     if status == 12 and f"Error: Invariant {invariant} is violated by the initial state:" in lines:
@@ -602,7 +700,8 @@ def witness(name, run, operator, invariant, status, log, timeout_limit=None, tra
                       trace=tlc_trace.parse(re.split(r"\r\n|\r|\n", log)) if traces else None)
     if status == 0 and "No error has been found" in log:
         return Result(Outcome.UNREACHED, name, run.label, operator)
-    return Result(Outcome.INCOMPLETE, name, run.label, operator, lines=tuple(log.removesuffix("\n").split("\n")) if log else ())
+    return Result(Outcome.INCOMPLETE, name, run.label, operator, detail=incomplete,
+                  lines=tuple(log.removesuffix("\n").split("\n")) if log else ())
 
 
 class Runner:
@@ -687,7 +786,7 @@ def validate_report_path(raw: str) -> Path | None:
 
 def main():
     if sys.argv[1:] == ["ready"]:
-        print(f"READY TLC {Tlc().jar}")
+        print(engine().ready_line)
         storage.report()
         return 0
     if not 2 <= len(sys.argv) <= 3:
@@ -697,10 +796,11 @@ def main():
     if not Path(matrix).is_file():
         print(f"FAIL {matrix} does not exist")
         return 1
-    tlc = Tlc()
+    checker = engine()
     report_path = validate_report_path(os.environ.get("TLC_HTML_REPORT", ""))
     with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
-        matrix_runner = Runner(tlc, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result)), flush=True), Path(work),
+        print(f"ENGINE {checker.label}", flush=True)
+        matrix_runner = Runner(checker, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result)), flush=True), Path(work),
                                keep_results=report_path is not None)
         for task in MatrixPlan(matrix):
             matrix_runner.check(task)
@@ -711,13 +811,13 @@ def main():
     summary = f"SUMMARY {matrix_runner.passed} of {matrix_runner.runs_total} runs passed"
     if matrix_runner.reach_total:
         summary += f", {matrix_runner.reached} of {matrix_runner.reach_total} reach checks passed"
-    summary_line = f"{summary}, {matrix_runner.states} distinct states in total"
+    summary_line = f"{summary}, {matrix_runner.states} distinct states in total{checker.summary_suffix}"
     print(summary_line)
     if report_path is not None:
         import tlc_report
 
         try:
-            tlc_report.write_html(report_path, Path(matrix).name, matrix_runner.results, summary_line, only=only)
+            tlc_report.write_html(report_path, Path(matrix).name, matrix_runner.results, summary_line, only=only, engine=checker.label)
         except OSError as error:
             # A failed run's status wins over a report that could not be written.
             print(f"UNAVAILABLE TLC_HTML_REPORT={str(report_path)!r} could not be written: {error}; {REPORT_REMEDY}")
