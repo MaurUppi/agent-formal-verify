@@ -16,28 +16,8 @@ trap 'rm -rf "$work"' EXIT
 # shellcheck source=tests/lib.sh
 source "$ROOT/tests/lib.sh"
 
-bash "$scripts/setup.sh" tla
+bash "$ROOT/tests/tla-models.sh"
 bash "$scripts/setup.sh" lean "$examples/lean-template"
-
-bash "$scripts/tlc-matrix.sh" "$examples/tla-template/BoundedQueue.matrix"
-python3 "$scripts/mutate.py" "$examples/tla-template/BoundedQueue.mutations"
-bash "$ROOT/tests/tla-mutations.sh"
-cp -R "$examples/tla-template" "$work/unreachable"
-sed -i.orig 's|next < consumed + Window|next < consumed + Window - 1|' "$work/unreachable/BoundedQueue.tla"
-rejected bash "$scripts/tlc-matrix.sh" "$work/unreachable/BoundedQueue.matrix" | tee "$work/unreachable.out"
-grep -q '^FAIL BoundedQueue reach WindowFull window=1 items=3 workers=1: the model never reaches this state$' "$work/unreachable.out"
-cp -R "$examples/tla-template" "$work/tla"
-sed -i.orig 's|next < consumed + Window|next <= consumed + Window|' "$work/tla/BoundedQueue.tla"
-rejected bash "$scripts/tlc-matrix.sh" "$work/tla/BoundedQueue.matrix" window=1 | tee "$work/tla.out"
-grep -q "Invariant InWindow is violated" "$work/tla.out"
-grep -q "^--- state 2: Claim$" "$work/tla.out"
-
-# A mutation that no property detects, and a property that no mutation targets.
-cp -R "$examples/tla-template" "$work/tla-missed"
-printf 'mutation reorder a sum\ndetects InWindow\n- next < consumed + Window\n+ next < Window + consumed\n' > "$work/tla-missed/BoundedQueue.mutations"
-rejected python3 "$scripts/mutate.py" "$work/tla-missed/BoundedQueue.mutations" | tee "$work/tla.out"
-grep -q "^MISSED reorder a sum$" "$work/tla.out"
-grep -q "^UNCOVERED AllConsumed$" "$work/tla.out"
 
 lean_project "$work/lean"
 cp "$examples/lean-template/Model"/BoundedQueue.* "$work/lean/Model/"
