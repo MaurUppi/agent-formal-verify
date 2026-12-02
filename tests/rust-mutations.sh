@@ -260,6 +260,26 @@ assert outcome.verdict is kani.Verdict.PASS, outcome
 print("ok: a staged copy older than the last build in its target directory is rebuilt")
 PY
 
+# A build script can export an absolute path into its Cargo package and generate sources in that directory.
+# Both must name this copy throughout discovery, the baseline and all three mutations.
+mv "$p/src/lib.rs" "$p/src/implementation.rs"
+mv "$p/src/lib.mutations" "$p/src/implementation.mutations"
+cat >> "$p/Cargo.toml" <<'EOF'
+build="prepare.rs"
+EOF
+cat > "$p/prepare.rs" <<'EOF'
+fn main() {
+    println!("cargo:rerun-if-changed=prepare.rs");
+    println!("cargo:rustc-env=IMPLEMENTATION={}/src/implementation.rs", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write("src/generated.rs", r#"include!(env!("IMPLEMENTATION"));"#).unwrap();
+}
+EOF
+printf 'include!("generated.rs");\n' > "$p/src/lib.rs"
+rejected python3 "$scripts/mutate.py" "$p/src/implementation.mutations" > "$work/build-script-result"
+cut -d: -f1 "$work/build-script-result" | diff "$work/order-verdicts" -
+test ! -e "$p/src/generated.rs"
+echo 'ok: cached build-script paths and generated sources check the current mutation'
+
 # Codegen must select the same standard harnesses as Kani list across Cargo targets.
 python3 - "$scripts" "$work/discovery" <<'PY'
 import json

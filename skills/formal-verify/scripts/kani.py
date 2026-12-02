@@ -79,6 +79,7 @@ class CargoMetadata:
     workspace: Path
     target: Path
     packages: tuple
+    local_build_script: bool
 
 
 def tag_cache(directory):
@@ -90,6 +91,7 @@ def tag_cache(directory):
 class CrateSources:
     roots: set
     outputs: set
+    local_build_script: bool = False
 
     def stage(self, crate, work):
         """Copy local packages in their relative layout, omitting Cargo's build directories."""
@@ -171,13 +173,13 @@ class Kani:
         except OSError as error:
             raise CheckError(f"cannot execute Kani: {error}") from error
 
-    def cargo_metadata(self, crate, resolve=False):
+    def cargo_metadata(self, crate, resolve=False, *, cwd=None):
         """Read package declarations; resolve only when finding the full local source graph."""
         try:
             done = processes.run_captured(
                 [str(self.cargo), "metadata", *([] if resolve else ["--no-deps"]), "--format-version", "1",
                  "--manifest-path", str(crate / "Cargo.toml")],
-                cwd=crate, env=self.env)
+                cwd=cwd or crate, env=self.env)
         except OSError as error:
             raise CheckError(f"cannot read Cargo metadata: {error}") from error
         if done.returncode:
@@ -189,13 +191,16 @@ class Kani:
             workspace = Path(report["workspace_root"])
             target = Path(report["target_directory"])
             packages = []
+            local_build_script = False
             for package in report["packages"]:
                 if package["source"] is None:
+                    if any("custom-build" in item["kind"] for item in package["targets"]):
+                        local_build_script = True
                     packages.append(Path(package["manifest_path"]).parent)
                     packages.extend(Path(dep["path"]) for dep in package["dependencies"] if "path" in dep)
             if not all(path.is_absolute() for path in (workspace, target, *packages)):
                 raise CheckError("Cargo metadata returned a relative source path")
-            return CargoMetadata(workspace, target, tuple(packages))
+            return CargoMetadata(workspace, target, tuple(packages), local_build_script)
         except (ValueError, KeyError, TypeError) as error:
             raise CheckError(f"malformed Cargo metadata: {error}") from error
 
@@ -209,6 +214,7 @@ class Kani:
                 continue
             visited.add(directory)
             metadata = self.cargo_metadata(directory, resolve=directory == crate)
+            sources.local_build_script |= metadata.local_build_script
             sources.roots.update((metadata.workspace.resolve(), directory))
             sources.outputs.add(metadata.target.parent.resolve() / metadata.target.name)
             pending.update(path.resolve() for path in metadata.packages)
@@ -232,15 +238,15 @@ def read_json(path):
         raise CheckError(f"missing or invalid Kani report {path.name}: {error}") from error
 
 
-def compiled(crate, work, kani):
+def compiled(crate, work, kani, *, cwd=None):
     """Return each proof harness that Kani compiles in crate's targets, one per target that compiles it.
 
     It compiles harness metadata without `list`, which writes into the source directory.
     """
     if not (crate / "Cargo.toml").is_file():
         raise CheckError(f"{crate}/Cargo.toml is missing")
-    workspace = kani.cargo_metadata(crate).workspace
-    done = invoke(crate, work, kani, "--only-codegen", label="discovery")
+    workspace = kani.cargo_metadata(crate, cwd=cwd).workspace
+    done = invoke(crate, work, kani, "--only-codegen", cwd=cwd, label="discovery")
     if done.returncode:
         output = done.stdout + done.stderr
         if "error[E0658]" in output:
@@ -266,10 +272,10 @@ def compiled(crate, work, kani):
     return found
 
 
-def discover(crate, work, kani):
+def discover(crate, work, kani, *, cwd=None):
     """Return the checker's harnesses in crate by name: each `#[kani::proof]` with its unwind bound and source."""
     harnesses = {}
-    for harness in compiled(crate, work, kani):
+    for harness in compiled(crate, work, kani, cwd=cwd):
         if harness.attributes.get("kind") != "Proof":
             continue
         bound = harness.attributes.get("unwind_value")
