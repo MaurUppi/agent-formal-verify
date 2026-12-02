@@ -334,9 +334,9 @@ test("Rust mutations build each staged copy in one target directory, which the r
   const targets = new Set(runs.map((args) => option(args, "--target-dir")));
   assert.equal(targets.size, 1, calls(dir));
   assert.ok([...targets][0].startsWith(realpathSync(tmp)), [...targets][0]);
-  const [first, second] = runs.slice(2).map((args) => option(args, "--manifest-path"));
-  assert.notEqual(first, second);
-  assert.ok(![first, second].includes(join(dir, "Cargo.toml")), calls(dir));
+  const manifests = new Set(runs.map((args) => option(args, "--manifest-path")));
+  assert.equal(manifests.size, 1, calls(dir));
+  assert.ok([...manifests][0].startsWith(realpathSync(tmp)), calls(dir));
   assert.deepEqual(readdirSync(tmp), []);
 });
 
