@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Kani baseline reads methods in impls with braced const arguments, such as `impl Input<{ WIDTH * 2 }>`. Older records can lack those methods. Review them against the original revision and record the file again.
+
 `scripts/baseline.py` now also records the body of each method in an `impl` or trait block in a Kani module that holds a harness, or in a module under one, as the item `body <method>`, written as a harness body is. A method's name puts its block's header between angle brackets, without the whitespace that a reformat can change, such as `proofs::<impl kani::Arbitrary for State>::any`, and a `kani::assume`, `kani::any_where` or `kani::cover!` inside the method is recorded under that name. Before this change, the record did not read such a method, so changing `next: kani::any()` to `next: 0` in the `any` of an `impl kani::Arbitrary for State` beside the template's harnesses printed `UNCHANGED`, and a `kani::assume` inside a method failed the record with `cannot identify a function owner`. A `#[kani::proof]`, `#[kani::stub]`, `#[kani::should_panic]` or `#[kani::unwind]` on a method still fails the record, as does a Kani form in an `impl` or trait block inside a function body. A method outside the modules that hold harnesses is still read only for its assumptions and covers. A record made before this change prints `CHANGED` once, with the line `previous baseline did not record the methods beside its harnesses`, when the file has such a method; check each one against the original revision, then record the file again.
 
 ## 0.4.17 - one Cargo build directory per Rust mutation run, and elapsed time for long Kani and Lean runs
