@@ -987,6 +987,25 @@ test("an added Kani cover whose condition can run code is changed, and one that 
   assertUnchanged(recordedThenEdited(null, "rust", added('kani::cover!(state.next == 3, "full (window) { return }");')), "rust");
 });
 
+test("a comparison that can call PartialEq stays in a Kani body", () => {
+  const source = `use std::cell::Cell;
+struct Gate(Cell<bool>);
+impl PartialEq for Gate {
+    fn eq(&self, _: &Self) -> bool { self.0.set(true); true }
+}
+#[kani::proof]
+fn valid() {
+    let gate = Gate(Cell::new(false));
+    assert!(gate.0.get());
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust",
+    rust("    assert!", "    kani::cover!(gate == gate);\n    assert!")), "rust", "changed body valid");
+  assertUnchanged(recordedThenEdited(setup, "rust",
+    rust("    assert!", "    kani::cover!(1u8 < 3u8);\n    assert!")), "rust");
+});
+
 test("a removed Kani harness is changed", () => {
   const remove = rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant", "    #[kani::unwind(2)]\n    fn consume_keeps_invariant");
   assertChanged(recordedThenEdited(null, "rust", remove), "rust", "removed harness proofs::consume_keeps_invariant");
