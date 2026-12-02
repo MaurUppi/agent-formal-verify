@@ -70,6 +70,10 @@ def rust_functions(mask):
                 header = mask[boundary:i].rstrip()
                 macro = header.endswith("!") or bool(re.search(r"\bmacro_rules\s*!\s*\w+\s*$", header))
                 if item and item[0] in ("impl", "trait"):
+                    # A braced const argument in the header ends before the next generic argument or closing angle.
+                    if re.compile(r"\s*[,>]").match(mask, stop):
+                        i = stop
+                        continue
                     # A block's items are no module's items, so an include! or mod in it is no route.
                     blocks.append((i, stop))
                     walk(i + 1, stop - 1, (*namespace, f"<{normalized(mask[item[2]:i])}>"), in_body=True, in_block=True)
@@ -534,9 +538,9 @@ def kani_surface(path, reader):
         if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
             read.append((start, end))
             attributes.setdefault(owner_at(start, attribute=True), []).append(item)
-    def body(function):
+    def body(function, start):
         # Each cover is an item of its own, so an added cover leaves the body as it was.
-        kept, start = [], function.body
+        kept = []
         for begin, end in covers:
             if function.body < begin < function.end:
                 kept.append(text[start:begin])
@@ -553,7 +557,7 @@ def kani_surface(path, reader):
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
         value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
         spans.append((match.start(), f"harness {harness.name}", value))
-        spans.append((harness.body, f"body {harness.name}", body(harness)))
+        spans.append((harness.body, f"body {harness.name}", body(harness, harness.body)))
     # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
@@ -563,7 +567,7 @@ def kani_surface(path, reader):
             # Functions arrive in source order. A recorded outer body already includes its local items.
             recorded_end = function.end
             if function not in harnesses:
-                spans.append((function.body, f"body {function.name}", body(function)))
+                spans.append((function.body, f"body {function.name}", body(function, function.start)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
