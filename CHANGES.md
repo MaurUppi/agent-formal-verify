@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.18 - everystate as an optional TLA+ engine, Kani baselines that read methods and report added functions, and elapsed time for Lean mutants
 
 Kani baselines now include helper and method signatures. Changing a generator helper from `fn input() -> u16` to `fn input() -> u8` prints `CHANGED` even when its body stays `{ kani::any() }`. Older records show the added signature on the first comparison.
 
@@ -15,6 +15,8 @@ Each run of the matrix runner, and each mutation run on a TLA+ model, now prints
 `scripts/baseline.py compare` now prints `CHANGED`, with the line `added body <function>`, when a free function or method that the record does not hold appears in a Kani module that holds a harness, or in a module under one. Such a function can shadow a production function that `use super::*;` brings in, so a harness calls it with no edit to its own body. Before this change, adding `fn claim(_window: u16, _state: State) -> Option<State> { None }` to the template's `mod proofs` made `claim_keeps_invariant` call it, so Kani passed the harness with a bug in the production `claim` and reported its assertion unreachable, while `compare` printed `UNCHANGED`. The body of an added harness is still allowed. A harness added in a module that held none puts that module's functions in the record, so each of them prints `added body <function>` once; check each one against the original revision, then record the file again. Accept a new function only when each recorded body that names it is also listed as added or changed, and revert it when an unchanged recorded body names it. For a file with no added function or method, a record made before this change prints the same status as before.
 
 The mutation runner now reports long Lean elaborations on `stderr` as the Lean checker does. After fifteen seconds, and every thirty seconds after that, it writes `[lean] unmutated model: <N>s elapsed` while Lean elaborates the unmutated model and `[lean] mutation <label>: <N>s elapsed` while Lean elaborates a mutant, where `<label>` is the label on the mutation's `mutation` line. The printed results on `stdout` and the exit status do not change. Before this change, the runner reported only the checker's `build`, `audit` and `replay` steps, so a long mutant check printed nothing until it finished.
+
+A Kani check, a Lean checker step or a Lean mutant check that starts with `stderr` closed now reaches its verdict and writes no elapsed-time lines. Before this change, Python set `sys.stderr` to `None` in such a process, so the first elapsed-time report stopped the check with an `AttributeError`.
 
 ## 0.4.17 - one Cargo build directory per Rust mutation run, and elapsed time for long Kani and Lean runs
 

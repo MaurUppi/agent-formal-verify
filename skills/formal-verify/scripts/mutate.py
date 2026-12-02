@@ -191,10 +191,15 @@ def check_lean(broken_checks, mutation, work):
 def check_rust(model, project, verifier, bounds, sources, kani_work, mutation, work):
     """Run Kani on the named harness in a mutated copy of the crate; the mutation covers that harness.
 
-    Each mutation stages a fresh copy into work, and Kani builds every copy in kani_work's target directory,
-    so the dependencies compile once per run.
+    A local build script can both save an absolute source path and generate files inside the source tree.
+    It must run for each fresh copy. Otherwise preserve the paths of both source and target for Cargo.
     """
-    copy = sources.stage(project, work)
+    if sources.local_build_script:
+        kani_work = work
+    else:
+        kani.tag_cache(work)
+        (kani_work / "source").rename(work / "previous")
+    copy = sources.stage(project, kani_work)
     covers = frozenset({mutation.detects})
     (copy / model.relative_to(project)).write_text(mutation.apply(), encoding="utf-8")
     # Cargo resolves configuration from cwd, including paths outside the copied packages.
@@ -253,24 +258,24 @@ def rust_runner(model, mutations, run):
         stop(f"{model} is in no Rust crate")
     verifier = kani.Kani()
     work = Path(run.enter_context(tempfile.TemporaryDirectory(prefix="formal-kani-", dir=storage.ensure_temp_root())))
-    # A temporary root inside the crate holds this directory while the mutations stage copies of the crate.
-    kani.tag_cache(work)
     try:
-        bounds = kani.discover(project, work, verifier)
         sources = verifier.crate_sources(project)
+        copy = sources.stage(project, work)
+        bounds = kani.discover(copy, work, verifier, cwd=project)
         for mutation in mutations:
             if mutation.detects not in bounds:
                 stop(f"mutation '{mutation.label}': unknown harness '{mutation.detects}'")
         selected = {mutation.detects for mutation in mutations}
         kani.reject_should_panic(bounds, sorted(selected))
         for name in sorted(selected):
-            outcome = kani.verify(project, work, verifier, name, bounds[name].unwind)
+            outcome = kani.verify(copy, work, verifier, name, bounds[name].unwind, cwd=project)
             if outcome.verdict is not kani.Verdict.PASS:
                 stop(f"unmutated Rust harness '{name}' did not pass: "
                      + "; ".join(outcome.failures) + "\n" + outcome.output)
     except kani.CheckError as error:
         stop(str(error))
-    targets = {name for name, harness in bounds.items() if harness.source == model} | selected
+    staged_model = copy / model.relative_to(project)
+    targets = {name for name, harness in bounds.items() if harness.source == staged_model} | selected
     return Prepared(targets, partial(check_rust, model, project, verifier, bounds, sources, work))
 
 
