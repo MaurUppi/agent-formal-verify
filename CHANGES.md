@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The steps for a failing check, from mapping its trace to the code through reachability, reproduction, the fix and its pull request, moved from step 4 of `SKILL.md` to `references/counter-examples.md`. The skill tells the agent to read that file for each violation, and keeps two of its rules in the body: change code only when the user asked for fixes, and never reword a property to pass. The skill body drops from 23,690 to 21,879 bytes, which leaves room under the 24,000 bytes that Antigravity loads.
+
 The Kani baseline reads a function's body after a braced const argument in its return type or where clause, a braced type macro, or the never return type. Older records can contain a const expression in place of the body or omit the function. Review affected functions against the original revision and record them again.
 
 ## 0.4.18 - everystate as an optional TLA+ engine, Kani baselines that read methods and report added functions, and elapsed time for Lean mutants
