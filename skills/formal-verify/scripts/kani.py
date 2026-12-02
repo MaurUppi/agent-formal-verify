@@ -171,13 +171,13 @@ class Kani:
         except OSError as error:
             raise CheckError(f"cannot execute Kani: {error}") from error
 
-    def cargo_metadata(self, crate, resolve=False):
+    def cargo_metadata(self, crate, resolve=False, *, cwd=None):
         """Read package declarations; resolve only when finding the full local source graph."""
         try:
             done = processes.run_captured(
                 [str(self.cargo), "metadata", *([] if resolve else ["--no-deps"]), "--format-version", "1",
                  "--manifest-path", str(crate / "Cargo.toml")],
-                cwd=crate, env=self.env)
+                cwd=cwd or crate, env=self.env)
         except OSError as error:
             raise CheckError(f"cannot read Cargo metadata: {error}") from error
         if done.returncode:
@@ -232,15 +232,15 @@ def read_json(path):
         raise CheckError(f"missing or invalid Kani report {path.name}: {error}") from error
 
 
-def compiled(crate, work, kani):
+def compiled(crate, work, kani, *, cwd=None):
     """Return each proof harness that Kani compiles in crate's targets, one per target that compiles it.
 
     It compiles harness metadata without `list`, which writes into the source directory.
     """
     if not (crate / "Cargo.toml").is_file():
         raise CheckError(f"{crate}/Cargo.toml is missing")
-    workspace = kani.cargo_metadata(crate).workspace
-    done = invoke(crate, work, kani, "--only-codegen", label="discovery")
+    workspace = kani.cargo_metadata(crate, cwd=cwd).workspace
+    done = invoke(crate, work, kani, "--only-codegen", cwd=cwd, label="discovery")
     if done.returncode:
         output = done.stdout + done.stderr
         if "error[E0658]" in output:
@@ -266,10 +266,10 @@ def compiled(crate, work, kani):
     return found
 
 
-def discover(crate, work, kani):
+def discover(crate, work, kani, *, cwd=None):
     """Return the checker's harnesses in crate by name: each `#[kani::proof]` with its unwind bound and source."""
     harnesses = {}
-    for harness in compiled(crate, work, kani):
+    for harness in compiled(crate, work, kani, cwd=cwd):
         if harness.attributes.get("kind") != "Proof":
             continue
         bound = harness.attributes.get("unwind_value")
