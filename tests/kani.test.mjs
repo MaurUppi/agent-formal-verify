@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import { bundle, command, DRIVER, excludes, fixture, includes, installKani, KANI, logs, python, removeFixtures, run, scripts, TOOLCHAIN, writeJson } from "./helpers.mjs";
@@ -291,6 +291,64 @@ test("Rust mutations copy a crate that holds a dangling symlink, such as an edit
   const result = runKani(dir, "mutate.py", [mutations]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   includes(result.stdout, "DETECTED guard");
+});
+
+test("Rust mutations build each staged copy in one target directory, which the run removes", () => {
+  const { dir, name } = kaniFixture("failure");
+  const mutations = rustMutation(dir, name);
+  writeFileSync(mutations, `mutation first\ndetects ${name}\n- old\n+ new\n\nmutation second\ndetects ${name}\n- old\n+ new\n`);
+  const tmp = join(dir, "tmp");
+  mkdirSync(tmp);
+  const result = runKani(dir, "mutate.py", [mutations], { TMPDIR: tmp, FORMAL_MIN_FREE_GIB: "0" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, "DETECTED first");
+  includes(result.stdout, "DETECTED second");
+  const option = (args, flag) => args[args.indexOf(flag) + 1];
+  // Discovery, the unmutated check and the two mutations.
+  const runs = calls(dir).split("\n").filter((line) => line.includes("--target-dir")).map((line) => line.split(" "));
+  assert.equal(runs.length, 4, calls(dir));
+  const targets = new Set(runs.map((args) => option(args, "--target-dir")));
+  assert.equal(targets.size, 1, calls(dir));
+  assert.ok([...targets][0].startsWith(realpathSync(tmp)), [...targets][0]);
+  const [first, second] = runs.slice(2).map((args) => option(args, "--manifest-path"));
+  assert.notEqual(first, second);
+  assert.ok(![first, second].includes(join(dir, "Cargo.toml")), calls(dir));
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test("SIGTERM during a Rust mutation removes the shared target directory", async () => {
+  const { dir, name } = kaniFixture("failure");
+  const mutations = rustMutation(dir, name);
+  const tmp = join(dir, "tmp");
+  mkdirSync(tmp);
+  const ready = join(dir, "ready");
+  // The mutated check writes the target directory's path and waits to be stopped.
+  writeFileSync(join(bundle(dir), "bin/kani-driver"), `#!${python}
+import pathlib, sys, time
+args = sys.argv[1:]
+if "--harness" in args and (pathlib.Path(args[args.index("--manifest-path") + 1]).parent / "src/lib.rs").read_text() == "new\\n":
+    pathlib.Path(${JSON.stringify(ready)}).write_text(args[args.index("--target-dir") + 1] + "\\n")
+    time.sleep(30)
+${DRIVER}`);
+  const outcome = await new Promise((resolve) => {
+    const child = spawn("python3", [join(scripts, "mutate.py"), mutations], {
+      env: { ...process.env, KANI_HOME: join(dir, "kani"), TASK_TRACE: join(dir, "calls"), TMPDIR: tmp, FORMAL_MIN_FREE_GIB: "0" },
+    });
+    const timer = setInterval(() => {
+      if (existsSync(ready) && readFileSync(ready, "utf8").endsWith("\n")) {
+        clearInterval(timer);
+        child.kill("SIGTERM");
+      }
+    }, 20);
+    child.on("close", (exitCode, signalName) => {
+      clearInterval(timer);
+      resolve({ exitCode, signalName });
+    });
+  });
+  assert.equal(outcome.signalName, "SIGTERM", JSON.stringify(outcome));
+  const target = readFileSync(ready, "utf8").trim();
+  assert.ok(target.startsWith(realpathSync(tmp)), target);
+  assert.deepEqual(readdirSync(tmp), []);
 });
 
 for (const workspace of [false, true]) {
