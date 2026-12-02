@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A Kani check, a Lean check or a TLA+ run whose `stderr` reader exits while the check runs, such as `head -n 1`, now exits with its verdict's code. Before this change, the elapsed-time line that could not be written stayed in Python's `stderr` buffer, and the flush at shutdown failed on it again, so a passing check exited 120.
+
 The Kani baseline reads a function's body after a braced const argument in its return type or where clause, a braced type macro, or the never return type. Older records can contain a const expression in place of the body or omit the function. Review affected functions against the original revision and record them again.
 
 ## 0.4.19 - Protocols between processes in the TLA+ brief, TLA+ runs with stderr closed, and Kani baseline and mutation fixes
