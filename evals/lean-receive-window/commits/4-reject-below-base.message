@@ -1,0 +1,5 @@
+Fix late duplicates overwriting packets in the window
+
+A packet below the base has a negative offset, which the simplified check
+accepted. A late duplicate of a delivered packet then overwrote the slot
+of a packet still waiting in the window. Reject negative offsets again.

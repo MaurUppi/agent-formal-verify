@@ -1,0 +1,9 @@
+mutation accept one record more than a frame may hold
+detects proofs::frame_size_counts_header_and_records
+-     if count > MAX_RECORDS {
++     if count > MAX_RECORDS + 1 {
+
+mutation leave the header out of the size
+detects proofs::frame_size_counts_header_and_records
+-     Some(HEADER + u32::from(count) * u32::from(width))
++     Some(u32::from(count) * u32::from(width))

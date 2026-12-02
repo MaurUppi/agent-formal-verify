@@ -1,0 +1,4 @@
+Name the window's last sequence number
+
+Retransmission requests need the window's upper edge, so it gets a
+method, and accepts uses it.

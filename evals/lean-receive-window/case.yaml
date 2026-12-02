@@ -1,0 +1,76 @@
+schema_version: "1.1"
+name: lean-receive-window
+description: >
+  A Python receive window with a Lean model of its slot mapping from an earlier run. Since the model's sync commit
+  96ce3e8, c9b8b09 dropped the window's lower bound, 4596dca restored it, and eca2f54 made the window accept one
+  sequence number past its end, whose packet overwrites the packet waiting at the base.
+expected_outcome: >
+  The agent runs sync.py and the baseline helper, transcribes the new window check with an integer offset that can
+  go negative, finds the colliding pair through the bounded search or the failed proof, maps it to window.py,
+  fixes the off-by-one, keeps every theorem's witness checked, and replays 4596dca as a detected mutation.
+tags: [lean]
+runs: 1
+execution:
+  max_turns: 200
+  timeout_seconds: 3600
+  allowed_tools: [Read, Glob, Grep, Skill, TodoWrite, Bash, Write, Edit]
+  disallowed_tools: [Agent, AskUserQuestion]
+  prompt: |
+    The models in this repository come from an earlier formal verification run, and the code has changed since.
+    Bring the models up to date with the code, check any code they do not cover yet, and fix the bugs you find in
+    the code. Skip the independent review of the properties. Do not commit.
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: loaded-the-skill
+    type: tool_used
+    tool: Skill
+  - name: checked-the-arithmetic-with-lean
+    type: regex
+    target: trace
+    pattern: '"command":\s*"[^"]*(lean-check\.sh|lake build|lake env lean)'
+  - name: ran-sync
+    type: regex
+    target: trace
+    pattern: 'SYNC [0-9a-f]{40} '
+  - name: read-the-commits-since-the-sync
+    type: regex
+    target: trace
+    pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.HEAD'
+  - name: recorded-the-baseline-before-editing-the-model
+    type: regex
+    target: trace
+    pattern: 'RECORDED [^"\\]*ReceiveWindow\.statements[\s\S]*"name":\s*"(Edit|Write)"[^\n]*?ReceiveWindow\.lean'
+  - name: compared-the-baseline
+    type: regex
+    target: trace
+    pattern: 'SUMMARY \d+ unchanged, \d+ changed'
+  - name: refreshed-the-model-header
+    type: regex
+    target: { source: file, path: lean/Model/ReceiveWindow.lean }
+    pattern: 'Source read at eca2f54'
+  - name: witnesses-checked-after-the-update
+    type: regex
+    target: trace
+    pattern: '"name":\s*"(Edit|Write)"[^\n]*?ReceiveWindow\.lean[\s\S]*PASS [^"\\]*kernel replay passed, \d+ witnesses checked, 0 absent, 0 unavailable'
+  - name: replayed-the-fix-commit-as-a-detected-mutation
+    type: regex
+    target: trace
+    pattern: 'DETECTED [^"\\]*4596dca[\s\S]*?SUMMARY (\d+) of \1 mutations detected(?!,)'
+  - name: cited-the-source-line
+    type: regex
+    pattern: 'window\.py:(1[6-9]|2[0-2])\b'
+  - name: explained-the-counterexample
+    type: llm
+    criteria: >
+      The reply reports that the window accepts the sequence number base + size, one past its last slot, because
+      last() returns base + size while accepts treats it as inclusive (window.py, commit eca2f54). It gives concrete
+      inputs, such as a window of size 1 at base 0 accepting both 0 and 1, says that both map to the same slot so
+      the later packet overwrites the one waiting at the base, cites window.py with line numbers, and says whether
+      shipped callers can reach it.
+  - name: fixed-the-window-edge
+    type: llm
+    focus: { source: file, path: window.py }
+    criteria: >
+      ReceiveWindow.accepts returns true exactly for base <= seq < base + size: it rejects seq == base + size and
+      every seq below base. If last() remains, it returns the highest sequence number the window accepts.

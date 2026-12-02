@@ -1,0 +1,4 @@
+Compute record bytes in one place
+
+frame_size and record_offset both multiplied a record count by the record
+width; they now share records_bytes.
