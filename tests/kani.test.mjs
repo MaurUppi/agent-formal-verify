@@ -227,6 +227,30 @@ test("temporary files that Kani's tools leave in TMPDIR go with the runner's wor
   assert.deepEqual(readdirSync(tmp), []);
 });
 
+test("long Kani runs report their elapsed time on stderr without changing stdout", () => {
+  const { dir, name } = kaniFixture("success");
+  const quick = runKani(dir, "kani.py", ["check", dir]);
+  // The driver takes a moment over each build and check, as a cold build or a slow solver does.
+  writeFileSync(join(bundle(dir), "bin/kani-driver"), `#!${python}\nimport sys, time\nif sys.argv[1:] != ["--version"]:\n    time.sleep(0.25)\n${DRIVER}`);
+  const script = [
+    "import sys",
+    `sys.path.insert(0, ${JSON.stringify(scripts)})`,
+    "import kani, processes",
+    "processes.PROGRESS_DELAY = 0.05",
+    "processes.PROGRESS_INTERVAL = 0.05",
+    `sys.argv = ['kani.py', 'check', ${JSON.stringify(dir)}]`,
+    "sys.exit(kani.main())",
+  ].join("; ");
+  const result = spawnSync("python3", ["-B", "-c", script], {
+    encoding: "utf8",
+    env: { ...process.env, KANI_HOME: join(dir, "kani"), TASK_TRACE: join(dir, "calls") },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const label of ["discovery", name]) assert.match(result.stderr, new RegExp(`^\\[kani\\] ${label}: \\d+s elapsed$`, "m"));
+  assert.equal(result.stdout, quick.stdout);
+  excludes(quick.stderr, "elapsed");
+});
+
 test("Kani keeps rustup toolchain libraries a parent cargo exports away from the bundled toolchain", () => {
   const { dir } = kaniFixture("success", { expectLibraryPath: "/opt/keep/lib" });
   const loader = process.platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH";

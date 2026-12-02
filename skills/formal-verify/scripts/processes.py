@@ -23,6 +23,9 @@ PS_TIMEOUT = 5
 MAX_LISTINGS = 50
 # The termination signals that signal_cleanup converts and that a stop holds back until it finishes.
 HANDLED = (signal.SIGINT, signal.SIGTERM, *((signal.SIGHUP,) if hasattr(signal, "SIGHUP") else ()))
+# A labelled command reports its elapsed time on stderr after this many seconds, then at this interval, as TLC runs do.
+PROGRESS_DELAY = 15.0
+PROGRESS_INTERVAL = 30.0
 
 
 class SignalTerminated(BaseException):
@@ -226,10 +229,31 @@ def guarded(command, body, **kwargs):
         raise
 
 
-def run_captured(command, **kwargs):
-    """Run a command in the caller's process group and terminate it cleanly on interruption."""
+def communicate(process, label=None):
+    """Return process.communicate(); with a label, write '<label>: <N>s elapsed' to stderr while the process runs."""
+    if label is None:
+        return process.communicate()
+    start = time.monotonic()
+    next_report = start + PROGRESS_DELAY
+    while True:
+        try:
+            # A timed-out communicate keeps what it has read, so the next call loses no output.
+            return process.communicate(timeout=max(0.05, next_report - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            now = time.monotonic()
+            if now >= next_report:
+                sys.stderr.write(f"{label}: {int(now - start)}s elapsed\n")
+                sys.stderr.flush()
+                next_report = now + PROGRESS_INTERVAL
+
+
+def run_captured(command, label=None, **kwargs):
+    """Run a command in the caller's process group and terminate it cleanly on interruption.
+
+    With a label, report the elapsed time on stderr while the command runs, as communicate does.
+    """
     def collect(process):
-        stdout, stderr = process.communicate()
+        stdout, stderr = communicate(process, label)
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     return guarded(command, collect, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs)
 

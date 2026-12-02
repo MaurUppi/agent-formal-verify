@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael Denyer
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -126,6 +126,7 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
   command(dir, "elan", [
     elanListsPin,
     '[ "$4" = "--version" ] && exit 0',
+    '[ -z "$TASK_DELAY" ] || sleep "$TASK_DELAY"',
     `[ "$3" = "lean" ] && { echo "\${TASK_PREFIX-${dir}}"; echo "$TASK_PREFIX_ERROR" >&2; exit "\${TASK_PREFIX_STATUS:-0}"; }`,
     // Lake writes notices, such as one for a project with both lakefiles, to stderr.
     '[ "$7" = printenv ] && { echo "info: [root]: lakefile.lean and lakefile.toml are both present; using lakefile.lean" >&2; echo "$LEAN_PATH"; exit 0; }',
@@ -231,6 +232,39 @@ test("the Lean checker replays the built modules through the kernel when the pin
   includes(result.stdout, "REPLAYED 2 modules through the Lean kernel\n");
   includes(result.stdout, "no added axiom, kernel replay passed");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "audit\naudit\nreplay\n");
+});
+
+test("long Lake steps report their elapsed time on stderr without changing stdout", () => {
+  const { dir, project, check } = leanFixture("lake-search.log");
+  command(dir, "leanchecker", "exit 0");
+  const quick = check();
+  const script = [
+    "import sys",
+    `sys.path.insert(0, ${JSON.stringify(scripts)})`,
+    "import lean, processes",
+    "processes.PROGRESS_DELAY = 0.05",
+    "processes.PROGRESS_INTERVAL = 0.05",
+    `sys.argv = ['lean.py', 'check', ${JSON.stringify(project)}]`,
+    "sys.exit(lean.main())",
+  ].join("; ");
+  const result = spawnSync("python3", ["-B", "-c", script], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: join(dir, "bin") + ":" + process.env.PATH,
+      TASK_TRACE: join(dir, "calls"),
+      LEAN_PATH: join(project, ".lake/build/lib/lean"),
+      TASK_AUDIT: audited,
+      TASK_BUILT: join(dir, "built"),
+      TASK_PROJECT: project,
+      TASK_DELAY: "0.25",
+    },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const label of ["build", "audit", "replay"]) assert.match(result.stderr, new RegExp(`^\\[lean\\] ${label}: \\d+s elapsed$`, "m"));
+  includes(result.stdout, "kernel replay passed");
+  assert.equal(result.stdout, quick.stdout);
+  excludes(quick.stderr, "elapsed");
 });
 
 test("a non-executable leanchecker still triggers replay through its Lean module", () => {

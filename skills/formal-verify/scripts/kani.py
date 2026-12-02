@@ -153,11 +153,13 @@ class Kani:
         if done.returncode or not done.stdout.startswith(f"Kani Rust Verifier {self.version} (cargo plugin)\n"):
             raise runner.Unavailable(f"UNAVAILABLE Kani {self.version} is required; {remedy}")
 
-    def run(self, *arguments, cwd=None, tmpdir=None):
+    def run(self, *arguments, cwd=None, tmpdir=None, label=None):
+        """Run the driver; with a label, report the elapsed time on stderr as '[kani] <label>: <N>s elapsed'."""
         env = self.env if tmpdir is None else self.env | {"TMPDIR": str(tmpdir)}
         try:
             # The driver selects Cargo mode from argv[0]; the Cargo wrapper can auto-install.
-            return processes.run_captured(["cargo-kani", *arguments], executable=str(self.driver), env=env, cwd=cwd)
+            return processes.run_captured(["cargo-kani", *arguments], executable=str(self.driver), env=env, cwd=cwd,
+                                          label=label and f"[kani] {label}")
         except OSError as error:
             raise CheckError(f"cannot execute Kani: {error}") from error
 
@@ -205,13 +207,14 @@ class Kani:
         return sources
 
 
-def invoke(crate, work, kani, *arguments, cwd=None):
+def invoke(crate, work, kani, *arguments, cwd=None, label=None):
     # Kani's tools, such as goto-cc, write their own temporary files to TMPDIR. Keep those in the
     # work directory, which the runner removes even when it stops a tool partway.
     tmpdir = work / "tmp"
     tmpdir.mkdir(parents=True, exist_ok=True)
     return kani.run("--manifest-path", str(crate / "Cargo.toml"),
-                    "--target-dir", str(work / "target"), "-Z", "stubbing", *arguments, cwd=cwd or crate, tmpdir=tmpdir)
+                    "--target-dir", str(work / "target"), "-Z", "stubbing", *arguments, cwd=cwd or crate, tmpdir=tmpdir,
+                    label=label)
 
 
 def read_json(path):
@@ -229,7 +232,7 @@ def compiled(crate, work, kani):
     if not (crate / "Cargo.toml").is_file():
         raise CheckError(f"{crate}/Cargo.toml is missing")
     workspace = kani.cargo_metadata(crate).workspace
-    done = invoke(crate, work, kani, "--only-codegen")
+    done = invoke(crate, work, kani, "--only-codegen", label="discovery")
     if done.returncode:
         output = done.stdout + done.stderr
         if "error[E0658]" in output:
@@ -332,7 +335,7 @@ def verify(crate, work, kani, name, bound, *, cwd=None):
                       "-Z", "unstable-options", "--harness-timeout", kani.timeout,
                       "--export-json", str(result_file),
                       "-Z", "concrete-playback", "--concrete-playback", "print",
-                      "--output-format", "regular", cwd=cwd)
+                      "--output-format", "regular", cwd=cwd, label=name)
     except CheckError as error:
         return Outcome(Verdict.INCONCLUSIVE, 0, [str(error)], "")
     output = done.stdout + done.stderr
