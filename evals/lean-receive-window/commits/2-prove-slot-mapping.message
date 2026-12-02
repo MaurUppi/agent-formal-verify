@@ -1,0 +1,6 @@
+Prove the window's slot mapping in Lean
+
+lean/Model/ReceiveWindow.lean proves that two packets the window accepts
+at the same time never share a slot, and that every slot index is in
+range. lean/Model/ReceiveWindow.mutations lists the bugs the proofs must
+detect.

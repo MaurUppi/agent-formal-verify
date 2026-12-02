@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "module": "Model.ReceiveWindow",
+  "declarations": [
+    {
+      "name": "ReceiveWindow.accepted_slots_distinct",
+      "kind": "theorem",
+      "type": "∀ (base size a b : Nat), 0 < size → ReceiveWindow.accepts base size a = true → ReceiveWindow.accepts base size b = true → ReceiveWindow.slot size a = ReceiveWindow.slot size b → a = b",
+      "typeHash": "a816778ffffe6f6d3da8cb6468390990c42a7da2a0ad9d1b7c636441b0920971",
+      "valueHash": null
+    },
+    {
+      "name": "ReceiveWindow.accepted_slots_distinct.witness",
+      "kind": "theorem",
+      "type": "∃ base size a b, 0 < size ∧ ReceiveWindow.accepts base size a = true ∧ ReceiveWindow.accepts base size b = true ∧ ReceiveWindow.slot size a = ReceiveWindow.slot size b",
+      "typeHash": "6d60a647eda88d5a23a00674c4c944452359f7f3f7274da26ca70a9bebcb5a53",
+      "valueHash": null
+    },
+    {
+      "name": "ReceiveWindow.accepts",
+      "kind": "definition",
+      "type": "Nat → Nat → Nat → Bool",
+      "typeHash": "44bd741acd2336f2eba0ae252e06ed6f577e4b132a5d47486989faf9e55cd11b",
+      "valueHash": "f804bd624f37887261bb2e318c01546ea711c249974d875fd78ddf55f007206a"
+    },
+    {
+      "name": "ReceiveWindow.collisions",
+      "kind": "definition",
+      "type": "Nat → List (Nat × Nat × Nat × Nat)",
+      "typeHash": "97bf9f43b31816a857805d38bded5c1fda1e858cc6118ea30d4a13933d2a51f6",
+      "valueHash": "be2d0dcdd9e98d90e2a73c5ed8b0fd92484331e5c6646abbb201b0e922e95882"
+    },
+    {
+      "name": "ReceiveWindow.inputs",
+      "kind": "definition",
+      "type": "Nat → List (Nat × Nat × Nat × Nat)",
+      "typeHash": "97bf9f43b31816a857805d38bded5c1fda1e858cc6118ea30d4a13933d2a51f6",
+      "valueHash": "425129738065333515a5d33c74063e3bfec630b20db86999cb21a9ebed3943ee"
+    },
+    {
+      "name": "ReceiveWindow.slot",
+      "kind": "definition",
+      "type": "Nat → Nat → Nat",
+      "typeHash": "148dd792a3213e0f0e691707e01bceeb75cfaeb29341a02490ed8f346f3b6fe9",
+      "valueHash": "b845f8f0919f97701e6081916b79e363c1f1378b3e080e9ed03be25a7fc8b643"
+    },
+    {
+      "name": "ReceiveWindow.slot_in_range",
+      "kind": "theorem",
+      "type": "∀ (size seq : Nat), 0 < size → ReceiveWindow.slot size seq < size",
+      "typeHash": "231413e268b7367ac87709f9be8a0ad40a9435f8cc45548b3e022dd0a16a594f",
+      "valueHash": null
+    },
+    {
+      "name": "ReceiveWindow.slot_in_range.witness",
+      "kind": "theorem",
+      "type": "∃ size seq, 0 < size",
+      "typeHash": "20ea4776bb10107b0769bfc628dc8e6e7f44f68a8f713553f9021344d12f97b0",
+      "valueHash": null
+    },
+    {
+      "name": "ReceiveWindow.vectors",
+      "kind": "definition",
+      "type": "List (Nat × Nat × Nat)",
+      "typeHash": "6af7935ec7e0bfb761bda01786cb141911e1959f37acfab1c603b60db7e59124",
+      "valueHash": "03bbbf462cb6f57fe53ec330289b43960bb2d2e75790a75b6b257efa241ad975"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+Fix record_offset returning the offset past the last record
+
+record_offset(count, count, width) returned the frame's end instead of
+None, so a reader that asked for one record too many read past the frame.

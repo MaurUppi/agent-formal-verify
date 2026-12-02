@@ -1,0 +1,5 @@
+Model the mailbox with TLA+
+
+tla/Mailbox.tla checks that the consumer receives every value in order and
+that neither thread waits forever. tla/Mailbox.mutations lists the bugs the
+model must detect.

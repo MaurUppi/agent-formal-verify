@@ -1,0 +1,5 @@
+Add mailbox_close
+
+Either thread can now stop the other: the producer closes after its last
+value, and the consumer closes to stop early. take returns -1 once the
+mailbox is closed and empty; put returns -1 once it is closed.

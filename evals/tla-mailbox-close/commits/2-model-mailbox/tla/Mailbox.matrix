@@ -1,0 +1,10 @@
+spec Mailbox.tla
+check INVARIANTS TypeOK InOrder
+check PROPERTIES AllDelivered
+reach SlotFull | items=1
+reach ProducerParked | items=3
+reach ConsumerParked | items=1
+# No values, one value, and enough values for each thread to wait on the other.
+run items=0 | Items=0
+run items=1 | Items=1
+run items=3 | Items=3
