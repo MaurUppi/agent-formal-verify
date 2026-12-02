@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { assertProcessStopped, command, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
+import { assertProcessStopped, command, disconnectProgress, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -886,6 +886,11 @@ test("long TLC runs forward elapsed time and Progress updates to stderr without 
   const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
   assert.equal(silent.status, 0, silent.stdout);
   assert.equal(silent.stdout, result.stdout);
+
+  const disconnected = disconnectProgress(script, options);
+  assert.match(disconnected.stderr, /\[tlc\] One n=1: \d+s elapsed/);
+  assert.equal(disconnected.status, 0, disconnected.stdout);
+  assert.equal(disconnected.stdout, result.stdout);
 });
 
 function runTlcRunner(dir, javaBody, matrixLines, extraEnv = {}, keepResults = true) {

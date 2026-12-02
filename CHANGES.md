@@ -2,11 +2,28 @@
 
 ## Unreleased
 
+A Kani check, a Lean check or a TLA+ run whose `stderr` reader exits while the check runs, such as `head -n 1`, now exits with its verdict's code. Before this change, the elapsed-time line that could not be written stayed in Python's `stderr` buffer, and the flush at shutdown failed on it again, so a passing check exited 120.
+
+## 0.4.19 - Protocols between processes in the TLA+ brief, TLA+ runs with stderr closed, and Kani baseline and mutation fixes
+
 Step 1 of the skill now searches for protocols between processes or services, such as retries, timeouts, leases, idempotency keys, queue consumers and webhook handlers, and the TLA+ brief says how to model them: lost and repeated messages and crashes are separate actions that constants inject at any point, a timeout can fire whenever a caller waits, each send remains separately deliverable, including a retry with the same payload, and messages can arrive in any order, a crash keeps only durable state and a restart runs the recovery code, a request can still take effect after its caller times out, and a lease can expire while its holder still acts. The brief says which of these steps get fairness. Such a model checks `TypeOK` and the one promise whose break harms a user, and adds a property from a short list, such as at most one effect per request key or no accepted write with a lower fencing token, only when the code makes that promise. The brief now sizes each step to the atomic unit that the code guarantees, such as a critical section, a compare-and-swap, or a transaction whose isolation or conflict mechanism protects its whole relevant read/decision/write dependency, so row locks or per-key conditions alone do not collapse an unprotected predicate read and later write, and it lists mutations for these protocols.
+
+Step 1's search for protocols between processes finds the short terms `ack`, `lease` and `ttl` inside identifiers such as `acquire_lease`, `AckDelivery` and `CACHE_TTL`, which can be the only sign of a protocol in a file, and skips words such as `release`, `packet` and `stack`. The two `rg` commands are in the "Find process protocols" section of `references/helpers.md`.
 
 The steps for a failing check, from mapping its trace to the code through reachability, reproduction, the fix and its pull request, moved from step 4 of `SKILL.md` to `references/counter-examples.md`. The skill tells the agent to read that file for each violation, and keeps two of its rules in the body: change code only when the user asked for fixes, and never reword a property to pass. The skill body drops from 23,690 to 21,879 bytes, which leaves room under the 24,000 bytes that Antigravity loads.
 
 A TLA+ matrix run, or a mutation run on a TLA+ model, that starts with `stderr` closed now reaches its verdicts, with Java TLC or everystate, and writes no elapsed-time lines. Before this change, Python set `sys.stderr` to `None` in such a process, so the first `[tlc]` or `[everystate]` elapsed-time report stopped the run with an `AttributeError`: a passing matrix run exited 1 and printed nothing after its `ENGINE` line.
+
+The baseline now keeps a `kani::cover!` whose condition can run user code, such as a comparison through a user `PartialEq`, a field access that can call `Deref`, or an operator on operands whose types the reader cannot establish. It still omits empty covers, bare boolean values, comparisons of primitive literals and short-circuit combinations of them. A cover such as `kani::cover!(state.next == 3)` is now part of the recorded harness body, so an existing record can report a one-time change for it. Before this change, the baseline discarded such a cover as a simple comparison, so a cover whose comparison made a later assertion pass printed `UNCHANGED`.
+
+A Rust mutation run now builds each mutant from its staged copy when the crate or a local dependency has a Cargo build script, including one with a custom name. Each such mutant gets a fresh source and target directory, so its build scripts run against that copy. Other crates still share one target directory across mutants. Before this change, a reused build-script output could point back to the unmutated crate or name a generated file missing from the copy.
+
+The baseline now records a helper beside a Kani harness in a module inside a function. Before this change, the reader treated every function nested in another function as covered by its parent, even with no record of the parent, so an edit to such a helper printed `UNCHANGED`.
+
+The baseline now names a Kani method by its owner type as written, literal arguments included. Before this change, it blanked the contents of literals in the owner name, so exchanging the implementations for `Input<'a'>` and `Input<'b'>` printed `UNCHANGED`, although the harness then checked other inputs.
+
+The baseline now ignores the spacing that rustfmt changes between separate Rust operators, so `let y=&x;` and `let y = &x;` record the same body. It keeps a space that stops two tokens from joining or a comment from opening, and it keeps all punctuation spacing inside macro and attribute inputs, which procedural macros can read. A record from an earlier version compares under the same rules. Before this change, running rustfmt on a harness made the baseline report a changed body.
+
 
 ## 0.4.18 - everystate as an optional TLA+ engine, Kani baselines that read methods and report added functions, and elapsed time for Lean mutants
 
