@@ -138,7 +138,7 @@ def step(command, *, merge=True, env=None, label=None):
     step reports its elapsed time on stderr as '[lean] <label>: <N>s elapsed'.
     """
     def collect(process):
-        stdout, stderr = processes.communicate(process, label and f"[lean] {label}")
+        stdout, stderr = processes.communicate(process, f"[lean] {label}" if label else None)
         status = process.returncode
         return (128 - status if status < 0 else status), stdout, stderr or ""
     try:

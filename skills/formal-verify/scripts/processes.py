@@ -242,12 +242,14 @@ def communicate(process, label=None):
         except subprocess.TimeoutExpired:
             now = time.monotonic()
             if now >= next_report:
-                sys.stderr.write(f"{label}: {int(now - start)}s elapsed\n")
-                sys.stderr.flush()
+                # Callers read an OSError as a command that could not start, so a closed stderr must not raise one.
+                with suppress(OSError):
+                    sys.stderr.write(f"{label}: {int(now - start)}s elapsed\n")
+                    sys.stderr.flush()
                 next_report = now + PROGRESS_INTERVAL
 
 
-def run_captured(command, label=None, **kwargs):
+def run_captured(command, *, label=None, **kwargs):
     """Run a command in the caller's process group and terminate it cleanly on interruption.
 
     With a label, report the elapsed time on stderr while the command runs, as communicate does.

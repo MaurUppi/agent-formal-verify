@@ -159,7 +159,7 @@ class Kani:
         try:
             # The driver selects Cargo mode from argv[0]; the Cargo wrapper can auto-install.
             return processes.run_captured(["cargo-kani", *arguments], executable=str(self.driver), env=env, cwd=cwd,
-                                          label=label and f"[kani] {label}")
+                                          label=f"[kani] {label}" if label else None)
         except OSError as error:
             raise CheckError(f"cannot execute Kani: {error}") from error
 

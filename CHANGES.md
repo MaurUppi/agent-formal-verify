@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-The Rust checker, the mutation runner and the Lean checker now report long runs on `stderr` as the TLA+ matrix runner does. After fifteen seconds, and every thirty seconds after that, Kani's build writes `[kani] discovery: <N>s elapsed` and each harness check writes `[kani] <harness>: <N>s elapsed`. The Lean checker writes `[lean] build: <N>s elapsed`, and the same for `audit` and `replay`. The printed results on `stdout` and the exit status do not change. Before this change, a cold Kani build or a long Lake build printed nothing until it finished.
+The Rust checker, the mutation runner's Kani checks and the Lean checker now report long runs on `stderr` as the TLA+ matrix runner does. After fifteen seconds, and every thirty seconds after that, they write `[kani] discovery: <N>s elapsed` while Kani builds the crate and `[kani] <harness>: <N>s elapsed` while Kani checks a harness. The Lean checker writes `[lean] build: <N>s elapsed`, and the same for `audit` and `replay`. The printed results on `stdout` and the exit status do not change. Before this change, a cold Kani build or a long Lake build printed nothing until it finished.
 
 ## 0.4.14 - an HTML report of TLC runs, and Kani baselines that say what they did not read or check
 

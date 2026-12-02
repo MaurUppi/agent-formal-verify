@@ -134,6 +134,8 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
     'if [[ "$9" == */lean-analysis.lean && "${10}" == audit ]]; then echo audit >> "$TASK_TRACE"; sed "s/^/module /" "${@: -1}"; printf "%s\\n" "$TASK_AUDIT"; exit 0; fi',
     'shift 6; printf "%s\\n" "$@" > "$TASK_BUILT"',
     `[ ${status} -ne 0 ] || for target; do target=\${target#"$TASK_PROJECT/"}; echo "$TASK_PROJECT/.lake/build/lib/lean/\${target%.lean:olean}.olean"; done`,
+    // A slow build writes the objects first, so the checker must keep output it read before reporting progress.
+    '[ -z "$TASK_DELAY" ] || sleep "$TASK_DELAY"',
     `cat "${join(logs, log)}" >&2; exit ${status}`,
   ].join("\n"));
   const check = (args = files, output = audit, extra = {}) => run(dir, "lean-check.sh", [project, ...args], { LEAN_PATH: join(project, lib), TASK_AUDIT: output, TASK_BUILT: join(dir, "built"), TASK_PROJECT: project, ...extra });
