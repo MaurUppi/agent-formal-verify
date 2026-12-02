@@ -5,7 +5,7 @@ These cases run the `formal-verify` skill on small repositories with `claude plu
 | Case | Code | Checker | Fix commit | Planted bug |
 | --- | --- | --- | --- | --- |
 | `tla-mailbox-close` | C mailbox between two threads | TLC | `bd70892`: put stops waiting once the mailbox closes | `8a57449`: `mailbox_close` no longer wakes waiters, so a blocked `mailbox_take` never returns |
-| `lean-receive-window` | Python receive window | Lean | `4596dca`: the window rejects sequence numbers below its base | `eca2f54`: the window accepts the sequence number one past its end, which overwrites the packet at its base |
+| `lean-receive-window` | Python receive window | Lean | `479f713`: the window rejects sequence numbers below its base | `27c2662`: the window accepts the sequence number one past its end, which overwrites the packet at its base |
 | `kani-frame-size` | Rust frame sizes | Kani | `449f6c9`: `record_offset` rejects an index equal to the count | `371e880`: `records_bytes` multiplies two `u16` values before the `u32` cast and overflows |
 
 The graders check that the agent:
@@ -37,6 +37,14 @@ The result must match the ID of a Bash call that invokes `mutate.py` directly. S
 relative, absolute or quoted helper path, an optional Python 3 interpreter, simple environment assignments and
 a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes and redirects are not credited.
 Reading a previous run's output with `cat` cannot satisfy the criterion.
+
+A run that the Bash tool sends to the background returns only a note that it is running, so the grader also
+credits one through its output file, reading one stream event per line like the baseline ordering check. The
+`task_notification` system event for the call's ID must report `completed` and a non-empty `output_file`, a
+later `Read` call must name exactly that path, and that call's successful result must hold the detection and
+the summary under the same rules. The summary must end its line. The `Read` result's line numbers and the
+`[exited with code 0]` line after the summary are allowed. The Bash tool also emits a `task_notification` for
+a foreground call, with an empty `output_file`, and that one does not count.
 
 ## Run
 
@@ -90,3 +98,5 @@ bash -c 'source "$0/evals/lib/fixture.sh" && build_repository "$0/evals/kani-fra
 ```
 
 Then check the fixture by hand: the model at its sync commit passes with every mutation detected, the planted bug fails a property once the model describes the newest commit, and the fix commit's replay is detected after the bug is fixed.
+
+Keep the fix commit's bug out of the mutations at the sync commit. The grader needs a `DETECTED` line that names the fix commit, and an agent that finds the bug already listed keeps that mutation under its old name.
