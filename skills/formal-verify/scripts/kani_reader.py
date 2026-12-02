@@ -557,10 +557,13 @@ def kani_surface(path, reader):
     # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
+    recorded_end = 0
     for function in functions:
-        nested = any(other.body < function.start < other.end for other in functions)
-        if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            spans.append((function.body, f"body {function.name}", body(function)))
+        if function.start >= recorded_end and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
+            # Functions arrive in source order. A recorded outer body already includes its local items.
+            recorded_end = function.end
+            if function not in harnesses:
+                spans.append((function.body, f"body {function.name}", body(function)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
