@@ -1075,6 +1075,20 @@ test("a function added beside a Kani harness is changed, since it can shadow a p
   assertUnchanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    #[kani::proof]\n    fn added() {\n        assert!(invariant(1, State { next: 0, consumed: 0 }));\n    }\n\n    fn inputs()")), "rust");
 });
 
+test("a helper beside a harness in a function-local module is recorded", () => {
+  const source = `fn outer() {
+    mod proofs {
+        fn input() -> u8 { kani::any() }
+        #[kani::proof]
+        fn bounded() { assert!(input() < 128); }
+    }
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
+    "changed body outer::proofs::input");
+});
+
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
@@ -1143,6 +1157,20 @@ test("a record without the methods beside its harnesses is changed once, and unc
   assertChanged(compared(files), "rust", "previous baseline did not record the methods beside its harnesses");
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   assertUnchanged(compared(files), "rust");
+});
+
+test("method owners distinguish literal const arguments", () => {
+  const source = `struct Input<const TAG: char>;
+impl Input<'a'> { fn sample() -> u8 { kani::any() } }
+impl Input<'b'> { fn sample() -> u8 { 0 } }
+#[kani::proof]
+fn bounded() { assert!(Input::<'a'>::sample() < 128); }
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  const swap = ({ rust: path }) => writeFileSync(path, source.replace(/impl Input<'([ab])'>/g,
+    (_, tag) => `impl Input<'${tag === "a" ? "b" : "a"}'>`));
+  assertChanged(recordedThenEdited(setup, "rust", swap), "rust",
+    "changed body <impl Input<'a'>>::sample", "changed body <impl Input<'b'>>::sample");
 });
 
 test("a move --module renames the owner of a method beside a harness", () => {
