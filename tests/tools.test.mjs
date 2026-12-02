@@ -204,6 +204,9 @@ const readiness = {
     writeFileSync(join(dir, "tools.jar"), "user supplied");
     return { args: ["tla"], env: { JAVA: command(dir, "java", `[ "$1" = "-version" ] && exit 0\n${probe(pids)}`), TLC_JAR: join(dir, "tools.jar") } };
   },
+  everystate(dir, pids) {
+    return { args: ["tla"], env: { TLC_ENGINE: "everystate", EVERYSTATE: command(dir, "everystate", probe(pids, 'echo "everystate 0.4.6"')) } };
+  },
   rust(dir, pids) {
     const bundle = join(dir, "kani/kani-0.68.0");
     for (const path of ["bin/kani-compiler", "bin/cbmc", "toolchain/bin/rustc", "toolchain/bin/cargo", "bin/kani-driver"]) {
