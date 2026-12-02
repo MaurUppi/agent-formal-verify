@@ -24,6 +24,12 @@ export const logs = join(root, "tests/fixtures");
 export const includes = (text, part) => assert.ok(text.includes(part), `${JSON.stringify(text)} lacks ${JSON.stringify(part)}`);
 export const excludes = (text, part) => assert.ok(!text.includes(part), `${JSON.stringify(text)} has ${JSON.stringify(part)}`);
 
+// Keep the checker's stdout separate while its stderr reader exits after the first progress line.
+export function disconnectProgress(script, options) {
+  const pipeline = 'exec 3>&1; python3 -B - 2>&1 >&3 3>&- | head -n 1 >&2; exit "${PIPESTATUS[0]}"';
+  return spawnSync("bash", ["-c", pipeline], { ...options, input: script });
+}
+
 const fixtures = [];
 export function removeFixtures() {
   for (const dir of fixtures.splice(0)) rmSync(dir, { recursive: true, force: true });
