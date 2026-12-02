@@ -67,32 +67,43 @@ def rust_masks(source):
 
 # A `#` joins a word into a raw identifier or string, such as `r#x`.
 WORD = re.compile(r"[\w#]")
-# A character that can join a neighbour into one token, as `<<`, `&&` and `..=` do.
-OPERATOR = frozenset("!%&*+-./:<=>^|")
+# Include comment openers: removing the space in a division followed by a dereference would start a comment.
+COMPOUND = {"==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=",
+            "<<", ">>", "<<=", ">>=", "->", "=>", "::", "..", "...", "..=", "//", "/*"}
+PUNCTUATION = re.compile("|".join(re.escape(op) for op in sorted(COMPOUND, key=len, reverse=True)) + r"|[!%&*+./:<=>^|-]")
+MACRO_GROUP = re.compile(r"(?:\bmacro_rules\s*!\s*\w+\s*|\b\w+\s*!\s*)[({\[]|#\s*!?\s*\[")
 
 
 def normalized(source):
-    """Return Rust source without comments and without the whitespace outside literals that a reformat can change.
-
-    One space stays between two word characters, literals or `#`, so `r #x` stays apart from `r#x`, and between two
-    operator characters, so `& &x` stays apart from `&&x`.
-    """
+    """Compact Rust source while keeping literals, token boundaries and punctuation spacing inside macro inputs."""
     lexed = rust_masks(source)
     text = lexed.uncommented
     inside = {i for start, end in lexed.literals for i in range(start, end)}
 
-    def kind(i):
-        if i in inside or WORD.match(text, i):
-            return "word"
-        return "operator" if text[i] in OPERATOR else None
+    mask = lexed.without_comments_or_strings
+    punctuation = {match.end(): match[0] for match in PUNCTUATION.finditer(mask)}
+    # A procedural macro sees joint punctuation even when Rust has no compound operator for it.
+    macro_spaces = set()
+    end = 0
+    while match := MACRO_GROUP.search(mask, end):
+        end = after_closing(mask, match.end() - 1)
+        macro_spaces.update(run.start() for run in re.compile(r"\s+").finditer(mask, match.end(), end))
+
+    def word(i):
+        return i in inside or WORD.match(text, i)
 
     def space(run):
-        if run.start() in inside:
+        start, end = run.span()
+        if start in inside:
             return run[0]
-        if run.start() == 0 or run.end() == len(text):
+        if start == 0 or end == len(text):
             return ""
-        left = kind(run.start() - 1)
-        return " " if left and left == kind(run.end()) else ""
+        if word(start - 1) and word(end):
+            return " "
+        left = punctuation.get(start)
+        if left and (left + text[end] in COMPOUND or start in macro_spaces and PUNCTUATION.match(mask, end)):
+            return " "
+        return ""
 
     return re.sub(r"\s+", space, text)
 
