@@ -13,10 +13,10 @@ sys.dont_write_bytecode = True
 import kani
 import runner
 import storage
-from rust_source import RustSource, after_closing, rust_masks
+from rust_source import RustSource, after_closing, normalized, rust_masks
 from surface import Surface, collapse
 
-KANI_KEY = re.compile(r"(harness |(?:assume|cover|stub) .* in )(\S+)( #\d+)?", re.DOTALL)
+KANI_KEY = re.compile(r"(harness |body |(?:assume|cover|stub) .* in )(\S+)( #\d+)?", re.DOTALL)
 
 
 class RustFunction(NamedTuple):
@@ -101,6 +101,7 @@ PROOF = re.compile(KANI_ATTRIBUTE + r"proof(?:_for_contract\s*\([^)]*\))?\s*\)?\
 HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}))")
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
+STATEMENT_END = re.compile(r"\s*;")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
 
@@ -495,11 +496,13 @@ def kani_surface(path, reader):
         raise ValueError(f"{path}:{line}: cannot identify a function owner; write Kani forms in free functions under inline modules, outside macro definitions and impl or trait bodies")
 
     surface = Surface()
-    spans, read = [], []
+    spans, read, covers = [], [], []
     for kind, pattern in MACROS:
         for match in pattern.finditer(mask):
             end = after_closing(mask, match.end() - 1)
             read.append((match.start(), end))
+            if kind == "cover":
+                covers.append((match.start(), end))
             # The generator's explicit type arguments constrain its domain alongside its predicate.
             if kind == "any_where":
                 item_kind, expression = "assume", text[match.start():end]
@@ -521,6 +524,14 @@ def kani_surface(path, reader):
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
         value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
         spans.append((match.start(), f"harness {harness.name}", value))
+        # Each cover is an item of its own, so an added cover leaves the body as it was.
+        kept, start = [], harness.body
+        for begin, end in covers:
+            if harness.body < begin < harness.end:
+                kept.append(text[start:begin])
+                start = semicolon.end() if (semicolon := STATEMENT_END.match(mask, end)) else end
+        kept.append(text[start:harness.end])
+        spans.append((harness.body, f"body {harness.name}", normalized(" ".join(kept))))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1

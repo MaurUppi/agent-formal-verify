@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Michael Denyer
 # SPDX-License-Identifier: GPL-3.0-only
-"""Read Rust source text: blank its comments and string contents, and find where a bracketed span ends."""
+"""Read Rust source text: blank its comments and string contents, compact its whitespace, and find where a bracketed span
+ends."""
 import re
 from typing import NamedTuple
 
@@ -62,6 +63,39 @@ def rust_masks(source):
         else:
             i += 1
     return RustSource("".join(text), "".join(mask), literals)
+
+
+# A `#` joins a word into a raw identifier or string, such as `r#x`.
+WORD = re.compile(r"[\w#]")
+# A character that can join a neighbour into one token, as `<<`, `&&` and `..=` do.
+OPERATOR = frozenset("!%&*+-./:<=>^|")
+
+
+def normalized(source):
+    """Return Rust source without comments and without the whitespace outside literals that a reformat can change.
+
+    One space stays between two word characters, literals or `#`, so `r #x` stays apart from `r#x`, and between two
+    operator characters, so `& &x` stays apart from `&&x`.
+    """
+    lexed = rust_masks(source)
+    text, inside = lexed.uncommented, set()
+    for start, end in lexed.literals:
+        inside.update(range(start, end))
+
+    def kind(i):
+        if i in inside or WORD.match(text, i):
+            return "word"
+        return "operator" if text[i] in OPERATOR else None
+
+    def space(run):
+        if run.start() in inside:
+            return run[0]
+        if run.start() == 0 or run.end() == len(text):
+            return ""
+        left = kind(run.start() - 1)
+        return " " if left and left == kind(run.end()) else ""
+
+    return re.sub(r"\s+", space, text)
 
 
 def after_closing(mask, opener):
