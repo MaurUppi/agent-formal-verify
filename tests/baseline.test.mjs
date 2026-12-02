@@ -961,12 +961,12 @@ test("whitespace inside Rust string literals is part of a Kani assumption", () =
   }
 });
 
-test("a removed Kani cover is changed and an added cover is not", () => {
+test("a removed Kani cover is changed and an added literal cover is not", () => {
   assertChanged(recordedThenEdited(null, "rust", rust('        kani::cover!(state.next == state.consumed, "queue empty");\n', "")), "rust", 'removed cover state.next == state.consumed, "queue empty"');
-  assertUnchanged(recordedThenEdited(null, "rust", rust("        if let Some(after) = consume(state) {", '        kani::cover!(state.next == 3, "three");\n        if let Some(after) = consume(state) {')), "rust");
+  assertUnchanged(recordedThenEdited(null, "rust", rust("        if let Some(after) = consume(state) {", '        kani::cover!(true, "three");\n        if let Some(after) = consume(state) {')), "rust");
 });
 
-test("an added Kani cover whose condition can run code is changed, and one that only compares values is not", () => {
+test("an added Kani cover whose condition can run code is changed, and a comparison of primitive literals is not", () => {
   const before = "        if let Some(after) = claim(window, state) {";
   const added = (cover) => rust(before, `        ${cover}\n${before}`);
   // A bug that shows only when the window is 2, which the first cover hides by returning before the assertion.
@@ -974,6 +974,7 @@ test("an added Kani cover whose condition can run code is changed, and one that 
   const covers = [
     "kani::cover!(if window > 1 { return } else { true });",
     "kani::cover!(window == 1 || return);",
+    "kani::cover!(true && return);",
     "kani::cover!(claim(window, state).is_some());",
     "kani::cover!([window][0] == 1);",
   ];
@@ -984,7 +985,7 @@ test("an added Kani cover whose condition can run code is changed, and one that 
     });
     assertChanged(outcome, "rust", claimBody, "kani::cover!(");
   }
-  assertUnchanged(recordedThenEdited(null, "rust", added('kani::cover!(state.next == 3, "full (window) { return }");')), "rust");
+  assertUnchanged(recordedThenEdited(null, "rust", added('kani::cover!(2u16 < 3u16, "full (window) { return }");')), "rust");
 });
 
 test("a comparison that can call PartialEq stays in a Kani body", () => {
@@ -996,14 +997,17 @@ impl PartialEq for Gate {
 #[kani::proof]
 fn valid() {
     let gate = Gate(Cell::new(false));
-    assert!(gate.0.get());
+    let open = true;
+    assert!(gate.0.get() == open);
 }
 `;
   const setup = ({ rust: path }) => writeFileSync(path, source);
   assertChanged(recordedThenEdited(setup, "rust",
     rust("    assert!", "    kani::cover!(gate == gate);\n    assert!")), "rust", "changed body valid");
-  assertUnchanged(recordedThenEdited(setup, "rust",
-    rust("    assert!", "    kani::cover!(1u8 < 3u8);\n    assert!")), "rust");
+  for (const condition of ["open", "open || false", "1u8 < 3u8", "'a' != 'z'", '"left" == "right"']) {
+    assertUnchanged(recordedThenEdited(setup, "rust",
+      rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust");
+  }
 });
 
 test("a removed Kani harness is changed", () => {
@@ -1027,7 +1031,7 @@ test("a narrowed input or assumption helper beside a Kani harness is changed", (
   // A helper's covers follow a harness's: one that can run code stays in the body.
   const assumption = "        kani::assume(invariant(window, state));";
   assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed body proofs::inputs");
-  assertUnchanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
+  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
 });
 
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
@@ -1107,8 +1111,8 @@ test("a weakened assertion, input or condition in a Kani harness body is changed
   assertChanged(weakened, "rust", claimBody);
   assert.deepEqual(weakened.out.slice(1, 4), [
     `  ${claimBody}`,
-    "    old: {let(window,state)=inputs();if let Some(after)=claim(window,state){assert!(invariant(window,after));}}",
-    "    new: {let(window,state)=inputs();if let Some(after)=claim(window,state){assert!(invariant(window,after)||window>1);}}",
+    "    old: {let(window,state)=inputs();kani::cover!(state.next==state.consumed+window,\"window full\");if let Some(after)=claim(window,state){assert!(invariant(window,after));}}",
+    "    new: {let(window,state)=inputs();kani::cover!(state.next==state.consumed+window,\"window full\");if let Some(after)=claim(window,state){assert!(invariant(window,after)||window>1);}}",
   ]);
   const inlined = rust("let (window, state) = inputs();", "let (window, state) = inputs();\n        let step: u16 = kani::any();");
   for (const [setup, from, to] of [

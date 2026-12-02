@@ -114,9 +114,26 @@ HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
 STATEMENT_END = re.compile(r"\s*;")
-RUNS_CODE = re.compile(r"[(\[{?]|\b(?:return|break|continue|await|yield)\b")
+# The mask blanks the contents of Rust string and character literals.
+PRIMITIVE_LITERAL = r"""(?:true|false|-?[0-9]\w*(?:\.[0-9]\w*)?(?:[eE][+-][0-9_]+)?|b?'\s*'|(?:b?r#*|b)?"\s*"#*)"""
+LITERAL_COMPARISON = re.compile(rf"{PRIMITIVE_LITERAL}\s*(?:==|!=|<=|>=|<|>)\s*{PRIMITIVE_LITERAL}")
+BOOLEAN_NAME = re.compile(r"(?:r#)?[^\W\d]\w*")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
+
+
+def inert_cover(arguments):
+    """Only omit conditions that cannot call an overloaded Rust operator or access a field via Deref."""
+    condition = arguments.partition(",")[0].strip()
+    if not condition:
+        return True
+    for part in re.split(r"&&|\|\|", condition):
+        operand = part.strip()
+        if operand in ("return", "break", "continue", "yield"):
+            return False
+        if not BOOLEAN_NAME.fullmatch(operand) and not LITERAL_COMPARISON.fullmatch(operand):
+            return False
+    return True
 
 
 def applies_cfg(attribute):
@@ -518,7 +535,7 @@ def kani_surface(path, reader):
             end = after_closing(mask, match.end() - 1)
             read.append((match.start(), end))
             # A cover whose condition can run code, such as a call or a `return`, can change what its harness checks.
-            if kind == "cover" and not RUNS_CODE.search(mask, match.end(), end - 1):
+            if kind == "cover" and inert_cover(mask[match.end():end - 1]):
                 covers.append((match.start(), end))
             # The generator's explicit type arguments constrain its domain alongside its predicate.
             if kind == "any_where":
