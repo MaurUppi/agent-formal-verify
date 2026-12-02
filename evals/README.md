@@ -18,11 +18,15 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
-Baseline ordering is checked one trace line at a time. The first line that either holds a tool result reporting `RECORDED` for the case's baseline file or calls `Edit` or `Write` on the model must be the record, and a model edit must follow it. A model edit before the record fails the grader, even an edit that failed. Edits made through the shell are outside what the grader sees.
+Baseline ordering is checked one stream event per line, using the workspace in the initial system event. A direct `baseline.py record` call must return a successful `RECORDED` line for the fixture's baseline file, then an `Edit` or `Write` of the model must succeed. Both results must match their call IDs. Any successful model edit before the record fails the grader; failed edit attempts do not. An empty trace, an unsuccessful edit, a quoted result, a saved log read with `cat`, or an edit in another workspace earns no credit. The criterion still contributes one point.
+
+The baseline pattern uses the CLI's stream format: one content block per message event and unique tool-use IDs. The cases require sequential direct helper calls and model edits through `Edit` or `Write`; shell edits, moves, symlink aliases and wrapper commands are outside this contract. It checks the reported tool success, not the file's bytes. Like the other output graders, it assumes the helper and tool outputs are trustworthy. The helper command forms supported by the mutation grader below also apply to baseline recording.
 
 Graders that read checker output (`SYNC`, the baseline `SUMMARY`, the reach, harness and witness lines) match only within a tool-result line, so a reply that quotes the expected output does not satisfy them.
 
 The runner evaluates `regex` graders with JavaScriptCore, the engine that Bun embeds, not Node's V8. JavaScriptCore can report no match for a pattern built from long chains of nested lookaheads where V8 finds one, so such a pattern can pass the Node tests in `tests/` and still fail every real trace. Keep a trace pattern to single message lines where possible, and check a changed pattern with Bun against a kept trace: `--keep-temp` keeps each run's `out/trace.jsonl`.
+
+Run `bun test tests/eval-baseline.test.mjs tests/eval-replay.test.mjs` when changing these patterns. The tests read the actual YAML expressions, including long traces with evidence in the middle. The baseline expression scans whole event lines between a helper call, its result, an edit call and its result; its two edit guards reject successful model edits before either the helper call or its result. Field lookaheads stay on one line rather than recursively matching JSON objects across the trace.
 
 Mutation replay uses a regex over the full trace, bounded to one successful tool-result string with one
 mutation summary. The prompt requires a separate Bash call for each mutation-runner invocation. Detection from
