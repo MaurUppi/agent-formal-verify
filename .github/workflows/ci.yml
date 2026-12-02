@@ -76,8 +76,24 @@ jobs:
           chown -R node:node .
           su node -c "node --test 'tests/*.test.mjs'"
 
+  # tests/models.sh runs in two halves that take about as long as each other,
+  # and the required Example models check passes only when both have passed.
+  # A required check that is skipped counts as passed, so the gate always runs.
   models:
     name: Example models
+    needs: [examples, lean-mutations]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both halves to pass
+        env:
+          RESULTS: ${{ needs.examples.result }} ${{ needs.lean-mutations.result }}
+        run: |
+          [ "$RESULTS" = "success success" ] || { echo "::error::the halves of the example models ended $RESULTS"; exit 1; }
+
+  examples:
+    name: Examples with TLC, Lean and Kani
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -103,7 +119,26 @@ jobs:
           cargo install --locked kani-verifier --version 0.68.0
           cargo kani setup
       - name: Check the examples and their mutations with TLC, Lean and Kani
-        run: bash tests/models.sh
+        run: bash tests/models.sh --without-lean-mutations
+
+  lean-mutations:
+    name: Lean mutation regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install elan
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          lake-package-directory: skills/formal-verify/examples/lean-template
+      - name: Install the template's Lean pin
+        run: bash skills/formal-verify/scripts/setup.sh lean skills/formal-verify/examples/lean-template
+      - name: Check Lean declaration discovery, freezing and mutation coverage
+        run: bash tests/lean-mutations.sh
 
   everystate:
     name: TLA+ examples with everystate
