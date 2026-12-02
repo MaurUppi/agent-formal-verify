@@ -998,6 +998,21 @@ test("an edit to a production function, or a Kani form in its comment or string,
   assertUnchanged(recordedThenEdited(null, "rust", commented), "rust");
 });
 
+test("a narrower Kani helper return type changes the baseline even when its body stays identical", () => {
+  const source = `mod proofs {
+    fn input() -> u16 { kani::any() }
+    #[kani::proof] fn fits() {
+      let value = u32::from(input());
+      kani::cover!(value == 255);
+      assert!(value <= 255);
+    }
+  }`;
+  const setup = (files) => writeFileSync(files.rust, source);
+  const changed = recordedThenEdited(setup, "rust", rust("input() -> u16", "input() -> u8"));
+  assertChanged(changed, "rust", "changed body proofs::input", "fn input()->u16", "fn input()->u8");
+  assertUnchanged(recordedThenEdited(setup, "rust", rust("input() -> u16", "input( ) /* result */ -> u16")), "rust");
+});
+
 test("a narrowed input or assumption helper beside a Kani harness is changed", () => {
   assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed body proofs::inputs");
   const bounded = (files) => {

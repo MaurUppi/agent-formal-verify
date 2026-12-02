@@ -23,7 +23,8 @@ change, and so is an added item whose kind narrows what is checked.
                such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and harnesses are allowed.
                Added assumes and stubs are changes. Also the body of each harness and of each other free function or
                method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
-               conditions cannot run code, and the whitespace that a reformat can change.
+               conditions cannot run code, and the whitespace that a reformat can change. For a helper the record starts
+               at fn so its parameters, return type and where clause are compared along with its body.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
