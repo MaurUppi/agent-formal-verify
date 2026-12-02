@@ -1126,6 +1126,20 @@ test("reformatting or commenting a Kani harness body is unchanged, and whitespac
   assertChanged(recordedThenEdited(message, "rust", rust('"a b"', '"a  b"')), "rust", claimBody);
 });
 
+test("rustfmt spacing between assignment and borrow compares unchanged with older Kani records", () => {
+  const files = models();
+  edit(files.rust, "assert!(invariant(window, after));", "let borrowed=&after; assert!(invariant(window, *borrowed));");
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  edit(files.rust, "borrowed=&after", "borrowed = &after");
+  assertUnchanged(compared(files), "rust");
+  rewriteStatements(files.record, (record) => {
+    const surface = record.models[files.rust].surface;
+    const key = "body proofs::claim_keeps_invariant";
+    surface[key] = surface[key].replace("borrowed=&after", "borrowed= &after");
+  });
+  assertUnchanged(compared(files), "rust");
+});
+
 test("a record without harness bodies is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
