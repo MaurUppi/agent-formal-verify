@@ -26,8 +26,8 @@ export const excludes = (text, part) => assert.ok(!text.includes(part), `${JSON.
 
 // Keep the checker's stdout separate while its stderr reader exits after the first progress line.
 export function disconnectProgress(script, options) {
-  const pipeline = 'exec 3>&1; python3 -B -c "$1" 2>&1 >&3 3>&- | head -n 1 >&2; exit "${PIPESTATUS[0]}"';
-  return spawnSync("bash", ["-c", pipeline, "bash", script], options);
+  const pipeline = 'exec 3>&1; python3 -B - 2>&1 >&3 3>&- | head -n 1 >&2; exit "${PIPESTATUS[0]}"';
+  return spawnSync("bash", ["-c", pipeline], { ...options, input: script });
 }
 
 const fixtures = [];
