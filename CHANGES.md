@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The mutation runner now prints a `FAIL` line for every malformed mutation in the file before it stops, and names the lines where `-` text that occurs more than once starts, as in `its - text occurs 3 times in <model>, want 1 (lines 12, 40, 77)`. Before this change, it stopped at the first malformed mutation, so a file with two stale mutations took two runs, and a repeated `-` text took a search of the model to find.
+
 Kani baseline comparison reports `added body <function>` for a new proof harness when previously recorded code uses its name. Check whether the new harness shadows a function that an existing proof calls or takes as a function value.
 
 A Kani check, a Lean check or a TLA+ run whose `stderr` reader exits while the check runs, such as `head -n 1`, now exits with its verdict's code. Before this change, the elapsed-time line that could not be written stayed in Python's `stderr` buffer, and the flush at shutdown failed on it again, so a passing check exited 120.

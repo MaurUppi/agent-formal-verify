@@ -203,6 +203,24 @@ test("the mutation runner checks every mutation's lines before it runs any model
   }
 });
 
+test("the mutation runner reports every malformed mutation, with the lines where repeated - text occurs", () => {
+  const { dir, result } = tlaMutations(["check INVARIANTS Small"], [
+    "mutation gone", "detects Small", "- y + 1", "+ y",
+    "mutation valid", "detects Small", "- x + 1", "+ x + 2 \\* BUG",
+    "mutation repeated", "detects Small", "- ==", "+ =",
+    "mutation silent", "- x + 1", "+ x",
+  ]);
+  assert.equal(result.status, 1);
+  const model = realpathSync(join(dir, "One.tla"));
+  assert.equal(result.stdout, [
+    `FAIL mutation 'gone': its - text occurs 0 times in ${model}, want 1`,
+    `FAIL mutation 'repeated': its - text occurs 3 times in ${model}, want 1 (lines 2, 3)`,
+    "FAIL mutation 'silent' has no detects line",
+    "",
+  ].join("\n"));
+  assert.equal(existsSync(join(dir, "calls")), false);
+});
+
 function freezeRecord(path, theorems) {
   const names = [["Step.step", "definition"], ...theorems.map((name) => [name, "theorem"])];
   const audit = names.map(([name, kind]) => ({
