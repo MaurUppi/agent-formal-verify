@@ -258,6 +258,15 @@ test("skills declare their names and link only to files inside the skills tree",
   }
 });
 
+test("each engine's helper references and brief fit in one inline tool result", () => {
+  // 29,243 bytes is the largest read an eval trace shows returned inline; a larger one is saved to a file with a 2 KB preview.
+  const size = (name) => Buffer.byteLength(read(`skills/formal-verify/references/${name}`), "utf8");
+  for (const engine of ["tla", "lean", "rust"]) {
+    const total = size("helpers.md") + size(`${engine}-helpers.md`) + size(`${engine}-brief.md`);
+    assert.ok(total <= 29243, `helpers.md, ${engine}-helpers.md and ${engine}-brief.md hold ${total} bytes, over 29243`);
+  }
+});
+
 const trackedSkillFiles = execFileSync("git", ["ls-files", "skills"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
 
 test("skills use names and descriptions that every Agent Skills runtime accepts", async () => {
