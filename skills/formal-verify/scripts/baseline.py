@@ -20,13 +20,13 @@ change, and so is an added item whose kind narrows what is checked.
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
                #[kani::stub] with its owning free function, under inline modules, or method in an impl or trait block,
-               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and harnesses are allowed.
+               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and independent harnesses are allowed.
                Added assumes and stubs are changes. Also the body of each harness and of each other free function or
                method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
                conditions cannot run code, and the whitespace that a reformat can change. A helper's record includes
                its attributes, qualifiers, parameters, return type and where clause as well as its body. An added
                function or method there is a change, since it can shadow one that a glob import brings in. An added
-               harness can still have its own body.
+               harness is also reported if its name occurs in recorded code.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
@@ -59,7 +59,7 @@ import runner
 import tlc
 from kani_reader import KANI_KEY, RouteReader, compiled_problems, kani_surface
 from lean_records import read_record as read_lean_record
-from rust_source import normalized
+from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
 
 FORMAT = 2
@@ -343,6 +343,39 @@ def compact_kani_record(surface, current):
     return compact
 
 
+def kani_references(surface):
+    """Collect identifiers from recorded code, including Kani forms stored outside a body."""
+    names = set()
+    for item, value in surface.items():
+        if item.startswith("body "):
+            code = re.sub(r"^fn\s+(?:r#)?\w+", "", value)
+        elif item.startswith(("assume ", "stub ", "cover ")):
+            code = item.partition(" ")[2].rsplit(" in ", 1)[0]
+        else:
+            continue
+        names.update(re.findall(r"(?:r#)?([^\W\d]\w*)", rust_masks(code).without_comments_or_strings))
+    return names
+
+
+def added_kani_bodies(old, new):
+    """An added harness can shadow a name an older proof calls or takes as a function value."""
+    references = None
+    for name in new:
+        if not name.startswith("body ") or name in old:
+            continue
+        owner = name.removeprefix("body ")
+        harness = "harness " + owner
+        if harness in new:
+            if harness in old:
+                continue
+            if references is None:
+                references = kani_references(old)
+            leaf = re.sub(r"\[\d+\]$", "", owner.rsplit("::", 1)[-1]).removeprefix("r#")
+            if leaf not in references:
+                continue
+        yield f"  added {name}"
+
+
 class KaniKind:
     """Record, compare and move the harnesses, assumptions, covers and stubs of a Kani file, checked against what Kani compiles."""
 
@@ -373,10 +406,7 @@ class KaniKind:
         surface = kani_surface(path, self.reader)
         recorded_surface = compact_kani_record(entry["surface"], surface)
         lines = differences(recorded_surface, surface, ("assume", "stub"))
-        # An added function or method can shadow one that a glob import such as `use super::*;` brings in, so a
-        # harness calls it with no edit to a recorded body. An added harness's own body is allowed with it.
-        lines += [f"  added {name}" for name in surface if name.startswith("body ") and name not in recorded_surface
-                  and "harness " + name.removeprefix("body ") not in surface]
+        lines.extend(added_kani_bodies(recorded_surface, surface))
         if may_omit_generator_types(entry):
             lines.insert(0, "  previous baseline stored assumptions without distinguishing any_where input types; review the original assumptions and record this file again")
         if any(name.startswith("harness ") and "body " + name.removeprefix("harness ") not in entry["surface"] for name in entry["surface"]):

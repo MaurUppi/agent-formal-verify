@@ -67,6 +67,37 @@ test("the Bash 3.2 job falls back to ftp.gnu.org when ftpmirror.gnu.org is unrea
   assert.deepEqual(urls(neither.calls), [mirror, origin]);
 });
 
+// The text of one job in ci.yml, from its id line to the next job's.
+function job(id) {
+  const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  const text = ci.split(/\n(?= {2}[a-z][\w-]*:\n)/).find((chunk) => chunk.startsWith(`  ${id}:\n`));
+  assert.ok(text, `ci.yml has no ${id} job`);
+  return text;
+}
+
+test("the required Example models check passes only when both halves of models.sh have passed", () => {
+  const gate = job("models");
+  assert.match(gate, /\n {4}name: Example models\n/);
+  assert.match(gate, /\n {4}needs: \[examples, lean-mutations\]\n/);
+  // A skipped required check counts as passed, so the gate runs whatever the halves ended with.
+  assert.match(gate, /\n {4}if: always\(\)\n/);
+  assert.match(gate, /RESULTS: \$\{\{ needs\.examples\.result \}\} \$\{\{ needs\.lean-mutations\.result \}\}\n/);
+  const script = gate.split("        run: |\n")[1].replace(/^ {10}/gm, "");
+  for (const [results, status] of [["success success", 0], ["success failure", 1], ["failure success", 1],
+    ["success skipped", 1], ["cancelled success", 1], ["success ", 1]]) {
+    const run = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, RESULTS: results } });
+    assert.equal(run.status, status, `${results}: ${run.stdout}${run.stderr}`);
+  }
+  assert.match(job("examples"), /run: bash tests\/models\.sh --without-lean-mutations\n/);
+  assert.match(job("lean-mutations"), /run: bash tests\/lean-mutations\.sh\n/);
+});
+
+test("models.sh rejects an argument other than --without-lean-mutations before it runs a check", () => {
+  const usage = spawnSync("bash", [join(root, "tests/models.sh"), "--without-lean-mutation"], { encoding: "utf8" });
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /^Usage: models\.sh \[--without-lean-mutations\]$/m);
+});
+
 test("the Bash 3.2 job uses a checked tarball the cache restored without reaching gnu.org, and downloads one when the cached bytes differ", () => {
   const restored = fetch([mirror, origin], [], "tarball");
   assert.equal(restored.status, 0, restored.stderr);
