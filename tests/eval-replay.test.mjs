@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { root } from "./helpers.mjs";
 
 const cases = [["tla-mailbox-close", "bd70892"], ["lean-receive-window", "4596dca"], ["kani-frame-size", "449f6c9"]];
-const output = (text) => ({ type: "tool_result", tool_use_id: "mutation-run", content: text });
+const output = (text) => ({ tool_use_id: "mutation-run", type: "tool_result", content: text, is_error: false });
 const trace = (...blocks) => blocks.map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");
 
 for (const [name, commit] of cases) {
@@ -24,6 +24,8 @@ for (const [name, commit] of cases) {
     assert.equal(pattern.test(trace({ type: "text", text: replay + pass })), false);
     assert.equal(pattern.test(trace(output(replay + pass + ", 1 unavailable"))), false);
     assert.equal(pattern.test(trace(output(replay + "SUMMARY 0 of 0 mutations detected"))), false);
+    assert.equal(pattern.test(trace({ ...output(replay + pass), is_error: true })), false);
+    assert.equal(pattern.test(trace(output(replay + pass + "\n" + pass))), false);
   });
 
   test(`${name}: accepts a complete passing replay run`, () => {
@@ -31,5 +33,8 @@ for (const [name, commit] of cases) {
     assert.equal(pattern.test(trace(output(replay + fail), output(replay + pass))), true);
     assert.equal(pattern.test(trace(output(replay + '  detail: "quoted witness"\n' + pass))), true);
     assert.equal(pattern.test(trace({ type: "tool_result", tool_use_id: "run", content: [{ type: "text", text: replay + pass }] })), true);
+    assert.equal(pattern.test(trace({ content: replay + pass, is_error: false, type: "tool_result", tool_use_id: "run" })), true);
+    const noise = Array.from({ length: 30 }, () => ({ type: "text", text: "unrelated step" }));
+    assert.equal(pattern.test(trace(...noise, output(replay + pass), ...noise)), true);
   });
 }

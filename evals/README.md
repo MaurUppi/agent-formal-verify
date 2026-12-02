@@ -18,10 +18,11 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
-Mutation replay uses a regex bounded to one tool-result string and its first mutation summary. A trace-focused
-LLM grader also verifies that the detection and summary belong to the same actual invocation, including when a
-shell call runs several commands. A complete successful rerun counts only when it detects the replay itself.
-The regex regression tests run without an agent session; they do not test the LLM judge's accuracy.
+Mutation replay uses a regex over the full trace, bounded to one successful tool-result string with one
+mutation summary. The prompt requires a separate Bash call for each mutation-runner invocation. Detection from
+one result cannot combine with another result's summary, and a result with multiple summaries earns no credit.
+The grader accepts either JSON key order and tests long traces with the evidence in the middle. It relies on
+the execution contract: it cannot prove that fabricated output came from a checker rather than an echo.
 
 ## Run
 
