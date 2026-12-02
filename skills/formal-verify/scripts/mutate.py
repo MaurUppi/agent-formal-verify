@@ -191,11 +191,14 @@ def check_lean(broken_checks, mutation, work):
 def check_rust(model, project, verifier, bounds, sources, kani_work, mutation, work):
     """Run Kani on the named harness in a mutated copy of the crate; the mutation covers that harness.
 
-    Replace the previous source tree at the same path so cached build-script outputs still name this copy.
-    The per-mutation directory takes the previous tree and cleans it up after the check.
+    A local build script can both save an absolute source path and generate files inside the source tree.
+    It must run for each fresh copy. Otherwise preserve the paths of both source and target for Cargo.
     """
-    kani.tag_cache(work)
-    (kani_work / "source").rename(work / "previous")
+    if sources.local_build_script:
+        kani_work = work
+    else:
+        kani.tag_cache(work)
+        (kani_work / "source").rename(work / "previous")
     copy = sources.stage(project, kani_work)
     covers = frozenset({mutation.detects})
     (copy / model.relative_to(project)).write_text(mutation.apply(), encoding="utf-8")

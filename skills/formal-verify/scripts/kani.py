@@ -79,6 +79,7 @@ class CargoMetadata:
     workspace: Path
     target: Path
     packages: tuple
+    local_build_script: bool
 
 
 def tag_cache(directory):
@@ -90,6 +91,7 @@ def tag_cache(directory):
 class CrateSources:
     roots: set
     outputs: set
+    local_build_script: bool = False
 
     def stage(self, crate, work):
         """Copy local packages in their relative layout, omitting Cargo's build directories."""
@@ -189,13 +191,16 @@ class Kani:
             workspace = Path(report["workspace_root"])
             target = Path(report["target_directory"])
             packages = []
+            local_build_script = False
             for package in report["packages"]:
                 if package["source"] is None:
+                    if any("custom-build" in item["kind"] for item in package["targets"]):
+                        local_build_script = True
                     packages.append(Path(package["manifest_path"]).parent)
                     packages.extend(Path(dep["path"]) for dep in package["dependencies"] if "path" in dep)
             if not all(path.is_absolute() for path in (workspace, target, *packages)):
                 raise CheckError("Cargo metadata returned a relative source path")
-            return CargoMetadata(workspace, target, tuple(packages))
+            return CargoMetadata(workspace, target, tuple(packages), local_build_script)
         except (ValueError, KeyError, TypeError) as error:
             raise CheckError(f"malformed Cargo metadata: {error}") from error
 
@@ -209,6 +214,7 @@ class Kani:
                 continue
             visited.add(directory)
             metadata = self.cargo_metadata(directory, resolve=directory == crate)
+            sources.local_build_script |= metadata.local_build_script
             sources.roots.update((metadata.workspace.resolve(), directory))
             sources.outputs.add(metadata.target.parent.resolve() / metadata.target.name)
             pending.update(path.resolve() for path in metadata.packages)

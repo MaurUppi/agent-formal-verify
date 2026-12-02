@@ -340,6 +340,30 @@ test("Rust mutations build each staged copy in one target directory, which the r
   assert.deepEqual(readdirSync(tmp), []);
 });
 
+for (const local of [true, false]) {
+  test(`Rust mutations ${local ? "isolate a path dependency's" : "cache a registry dependency's"} custom build target`, () => {
+    const { dir, name } = kaniFixture("failure");
+    const dep = join(dir, "dependency");
+    mkdirSync(dep);
+    writeFileSync(join(dep, "Cargo.toml"), '[package]\nname="dep"\nversion="0.1.0"\nbuild="codegen.rs"\n');
+    const mutations = rustMutation(dir, name);
+    writeJson(join(dir, "driver.json"), {
+      version: KANI, harnesses: { [name]: 3 },
+      cargoMetadata: {
+        version: 1, workspace_root: dir, target_directory: join(dir, "target"), packages: [
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(dir, "Cargo.toml"), dependencies: [] },
+          { source: local ? null : "registry+https://example.invalid", targets: [{ kind: ["custom-build"] }],
+            manifest_path: join(dep, "Cargo.toml"), dependencies: [] },
+        ],
+      },
+    });
+    const result = runKani(dir, "mutate.py", [mutations]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const targets = [...calls(dir).matchAll(/--target-dir (\S+)/g)].map((match) => match[1]);
+    assert.equal(new Set(targets).size, local ? 2 : 1, calls(dir));
+  });
+}
+
 test("SIGTERM during a Rust mutation removes the shared target directory", async () => {
   const { dir, name } = kaniFixture("failure");
   const mutations = rustMutation(dir, name);
@@ -409,9 +433,9 @@ for (const workspace of [false, true]) {
       cargoMetadata: {
         version: 1, workspace_root: workspace ? root : crate, target_directory: join(crate, "custom-output"),
         packages: [
-          { source: null, manifest_path: join(crate, "Cargo.toml"), dependencies: [{ path: join(root, "logic") }] },
-          { source: null, manifest_path: join(root, "logic/Cargo.toml"), dependencies: [{ path: shared }] },
-          { source: null, manifest_path: join(shared, "Cargo.toml"), dependencies: [] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(crate, "Cargo.toml"), dependencies: [{ path: join(root, "logic") }] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(root, "logic/Cargo.toml"), dependencies: [{ path: shared }] },
+          { source: null, targets: [{ kind: ["lib"] }], manifest_path: join(shared, "Cargo.toml"), dependencies: [] },
         ],
       },
       excludedCrateFiles: ["custom-output/stale", "target/debug/stale"],

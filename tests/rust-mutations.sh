@@ -260,13 +260,16 @@ assert outcome.verdict is kani.Verdict.PASS, outcome
 print("ok: a staged copy older than the last build in its target directory is rebuilt")
 PY
 
-# A build script can export an absolute path into its Cargo package. A cached path must keep naming the
-# source under test throughout discovery, the baseline and all three mutations.
+# A build script can export an absolute path into its Cargo package and generate sources in that directory.
+# Both must name this copy throughout discovery, the baseline and all three mutations.
 mv "$p/src/lib.rs" "$p/src/implementation.rs"
 mv "$p/src/lib.mutations" "$p/src/implementation.mutations"
-cat > "$p/build.rs" <<'EOF'
+cat >> "$p/Cargo.toml" <<'EOF'
+build="prepare.rs"
+EOF
+cat > "$p/prepare.rs" <<'EOF'
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=prepare.rs");
     println!("cargo:rustc-env=IMPLEMENTATION={}/src/implementation.rs", env!("CARGO_MANIFEST_DIR"));
     std::fs::write("src/generated.rs", r#"include!(env!("IMPLEMENTATION"));"#).unwrap();
 }
