@@ -13,7 +13,7 @@ if args[0] == "metadata":
     manifest = pathlib.Path(args[args.index("--manifest-path") + 1])
     print(json.dumps(config.get("cargoMetadata", {
         "version": 1, "workspace_root": str(manifest.parent), "target_directory": str(manifest.parent / "target"),
-        "packages": [{"source": None, "manifest_path": str(manifest), "dependencies": []}],
+        "packages": [{"source": None, "manifest_path": str(manifest), "dependencies": [], "targets": [{"kind": ["lib"]}]}],
     })))
     sys.exit(config.get("cargoMetadataStatus", 0))
 kani_home = os.environ.get("KANI_HOME")
