@@ -1075,6 +1075,20 @@ test("a function added beside a Kani harness is changed, since it can shadow a p
   assertUnchanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    #[kani::proof]\n    fn added() {\n        assert!(invariant(1, State { next: 0, consumed: 0 }));\n    }\n\n    fn inputs()")), "rust");
 });
 
+test("a helper beside a harness in a function-local module is recorded", () => {
+  const source = `fn outer() {
+    mod proofs {
+        fn input() -> u8 { kani::any() }
+        #[kani::proof]
+        fn bounded() { assert!(input() < 128); }
+    }
+}
+`;
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
+    "changed body outer::proofs::input");
+});
+
 test("an added proof cannot replace a function used by a recorded harness", () => {
   const source = `fn validate() { assert!(false); }
 mod proofs {
