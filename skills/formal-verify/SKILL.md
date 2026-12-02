@@ -11,7 +11,7 @@ Choose tools according to the target:
 
 | What can go wrong | Tool | Why |
 | --- | --- | --- |
-| Thread interleavings that lose wakeups, free resources twice, deliver items twice or out of order, block close, or report errors on the wrong thread; requests between processes that are lost, repeated, reordered or timed out | TLA+ with TLC | TLC explores the states of a small instance and reports counter-examples |
+| Thread interleavings that lose wakeups, free resources twice, deliver items twice or out of order, block close, or report errors on the wrong thread; requests between processes that are lost, repeated or timed out | TLA+ with TLC | TLC explores the states of a small instance and reports counter-examples |
 | Overflow, out-of-bounds access, panics and broken invariants in a Rust function with bounded loops | Kani | Kani checks the real code for every input within the stated bounds |
 | Arithmetic or sequential transitions that break bounds, invariants or encoder round trips, or reach states the code assumes impossible | Lean 4 | Evaluate bounded instances, then prove the property for every size |
 
@@ -34,7 +34,7 @@ Record the sync commit, the commits read and the answers to two questions in the
 
 Then search for new targets in code no model covers, unless the user asked only to recheck the existing models.
 
-Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. For protocols between processes or services, search with `rg -w` for `ack`, `lease` and `ttl`, and with `rg -i` for `retry`, `backoff`, `timeout`, `deadline`, `idempoten`, `dedup`, `fencing`, `FOR UPDATE`, `compare_?and_?(swap|set)`, `compare_exchange`, `webhook`, `subscribe` and `consumer`. Classify each hit:
+Search with `rg` for `pthread_cond`, `pthread_mutex`, `atomic_`, `std::condition_variable`, `sync.Cond`, `chan`, `select`, `asyncio.Condition`, `Semaphore`, `atexit` and `setjmp`. Also search for protocol state names such as `ready`, `stop`, `done`, `finished`, `pending`, `inflight`, `head`, `tail` and `exiting`. For protocols between processes, search with `rg -w` for `ack`, `lease` and `ttl`, and with `rg -i` for `retry`, `backoff`, `timeout`, `deadline`, `idempoten`, `dedup`, `fencing`, `FOR UPDATE`, `compare_?and_?(swap|set)`, `compare_exchange`, `webhook` and `consumer`. Classify each hit:
 
 - Model hand-written protocols, including hand-overs, bounded pipelines, queues with ordered output, shutdown, cleanup, retry and lease loops, and requests between processes that can be lost, repeated or timed out.
 - Leave data-parallel loops over disjoint indices to ThreadSanitizer or the language's race detector, and say so in the reply.
@@ -45,7 +45,7 @@ For Rust functions, also search for `unsafe`, `as u32`, `as usize`, `checked_`, 
 
 For each target, list the commits that fixed a bug in its code, from `git log --format='%h %s' -- <source files>`. A fix commit is one whose message, linked issue or added test names a bug in a covered function. A model that passes on the code before a fix would not have caught that bug, so the briefs replay each fix commit in the row as a mutation.
 
-Write a table with one row per target before modelling. A protocol and the arithmetic it depends on are separate targets. For a protocol, record its threads, shared variables, every wait and what wakes it, terminal states such as joined or closed, and resources whose ownership moves. For a protocol between processes, also record the processes, the messages, which state is durable, and where each can fail. Include slots, buffers, file handles and resources that `close` frees. For a Lean target, record the functions, their integer types and the property. Start with waits that have no escape, resources freed by two paths, and errors raised on a different thread from the one that reports them. Read the whole source file for each target so the model follows the code.
+Write a table with one row per target before modelling. A protocol and the arithmetic it depends on are separate targets. For a protocol, record its threads, shared variables, every wait and what wakes it, terminal states such as joined or closed, and resources whose ownership moves. Between processes, also record the messages, the durable state and where each process can fail. Include slots, buffers, file handles and resources that `close` frees. For a Lean target, record the functions, their integer types and the property. Start with waits that have no escape, resources freed by two paths, and errors raised on a different thread from the one that reports them. Read the whole source file for each target so the model follows the code.
 
 Then ask the user whether to add an independent review of each model's properties, which costs one more agent per target. Use the host's question tool where it has one, such as `AskUserQuestion` in Claude Code. Do not ask when the request already says whether to review. When the user cannot answer, as in a headless run, skip the review and say in the reply that the properties were not reviewed.
 
@@ -125,7 +125,7 @@ Do not add a report file per bug or paste run tables or traces into several docu
 
 ## What this does not cover
 
-These models do not check memory ordering below the mutex. Keep the project's ThreadSanitizer or race-detector checks. A model of a protocol between processes checks only the failures it injects; it does not check clocks, storage durability or database isolation beyond what the model states. Model floating-point results as the integers they round to, unless the property concerns the rounding itself.
+These models do not check memory ordering below the mutex. Keep the project's ThreadSanitizer or race-detector checks. Model floating-point results as the integers they round to, unless the property concerns the rounding itself.
 
 The baseline record and these steps detect a modelling agent that weakens a specification while it follows its brief. They do not stop an agent that sets out to defeat them. An agent runs as the same user, with a shell, and can edit any file, including the record and the helpers. Say so when a report states that a specification did not change.
 

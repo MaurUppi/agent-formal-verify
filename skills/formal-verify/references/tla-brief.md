@@ -73,4 +73,4 @@ Report only after reading the output of both commands. If either exits 3 with `U
 - each reach predicate, its selected run and witness length;
 - each FAIL line, with every step of its trace mapped to a code event and `file:line`;
 - for each counter-example, whether the shipped constants and callers can reach it;
-- the real-code constraints the model lacks and the properties it could not express.
+- the real-code constraints the model lacks and the properties it could not express; for a protocol between processes, name the failures it does not inject and what it assumes of clocks, storage durability and database isolation.
