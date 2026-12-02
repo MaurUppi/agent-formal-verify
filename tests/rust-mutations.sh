@@ -193,6 +193,73 @@ if grep -q '^DETECTED ' "$work/baseline"; then
 fi
 echo 'ok: Kani supports stubs and rejects vacuous harnesses and broken mutation baselines'
 
+p=$work/order
+mkdir -p "$p/src"
+printf '[package]\nname="order"\nversion="0.1.0"\nedition="2021"\n' > "$p/Cargo.toml"
+cat > "$p/src/lib.rs" <<'EOF'
+pub fn next(n: u8) -> u8 { n + 1 }
+
+#[cfg(kani)]
+mod proofs {
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn increments() {
+        let n: u8 = kani::any();
+        kani::assume(n < 200);
+        assert!(super::next(n) > n);
+        kani::cover!(n == 199);
+    }
+}
+EOF
+cat > "$p/src/lib.mutations" <<'EOF'
+mutation no increment
+detects proofs::increments
+- pub fn next(n: u8) -> u8 { n + 1 }
++ pub fn next(n: u8) -> u8 { n }
+
+mutation same increment
+detects proofs::increments
+- pub fn next(n: u8) -> u8 { n + 1 }
++ pub fn next(n: u8) -> u8 { 1 + n }
+
+mutation decrement
+detects proofs::increments
+- pub fn next(n: u8) -> u8 { n + 1 }
++ pub fn next(n: u8) -> u8 { n.wrapping_sub(1) }
+EOF
+# Every mutation builds in one target directory, so a verdict that reused the previous mutant's build would flip.
+rejected python3 "$scripts/mutate.py" "$p/src/lib.mutations" > "$work/order-result"
+cut -d: -f1 "$work/order-result" > "$work/order-verdicts"
+printf 'DETECTED no increment\nMISSED same increment\nDETECTED decrement\nSUMMARY 2 of 3 mutations detected\n' |
+  diff - "$work/order-verdicts"
+echo 'ok: each Rust mutation builds its own copy in the shared target directory'
+
+# A copy staged after a mutant's build keeps the original's older modification times and must still be rebuilt.
+python3 - "$scripts" "$work/order" "$work/freshness" <<'PY'
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import kani
+
+crate, work = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+verifier = kani.Kani()
+bounds = kani.discover(crate, work, verifier)
+sources = verifier.crate_sources(crate)
+name = "proofs::increments"
+copies = {}
+for label in ("mutant", "original"):
+    (work / label).mkdir()
+    copies[label] = sources.stage(crate, work / label)
+source = copies["mutant"] / "src/lib.rs"
+source.write_text(source.read_text().replace("{ n + 1 }", "{ n }"))
+assert kani.verify(copies["mutant"], work, verifier, name, bounds[name].unwind).verdict is kani.Verdict.REFUTED
+outcome = kani.verify(copies["original"], work, verifier, name, bounds[name].unwind)
+assert outcome.verdict is kani.Verdict.PASS, outcome
+print("ok: a staged copy older than the last build in its target directory is rebuilt")
+PY
+
 # Codegen must select the same standard harnesses as Kani list across Cargo targets.
 python3 - "$scripts" "$work/discovery" <<'PY'
 import json
