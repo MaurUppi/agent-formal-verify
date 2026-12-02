@@ -268,12 +268,14 @@ cat > "$p/build.rs" <<'EOF'
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-env=IMPLEMENTATION={}/src/implementation.rs", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write("src/generated.rs", r#"include!(env!("IMPLEMENTATION"));"#).unwrap();
 }
 EOF
-printf 'include!(env!("IMPLEMENTATION"));\n' > "$p/src/lib.rs"
+printf 'include!("generated.rs");\n' > "$p/src/lib.rs"
 rejected python3 "$scripts/mutate.py" "$p/src/implementation.mutations" > "$work/build-script-result"
 cut -d: -f1 "$work/build-script-result" | diff "$work/order-verdicts" -
-echo 'ok: cached build-script source paths name the current mutation'
+test ! -e "$p/src/generated.rs"
+echo 'ok: cached build-script paths and generated sources check the current mutation'
 
 # Codegen must select the same standard harnesses as Kani list across Cargo targets.
 python3 - "$scripts" "$work/discovery" <<'PY'
