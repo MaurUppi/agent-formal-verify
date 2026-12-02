@@ -708,6 +708,9 @@ test("each route in the crate that the record cannot read is noted in the harnes
   assert.equal(noted({ "src/lib.rs": "pub mod queue;\n", "src/main.rs": inBody, "src/queue.rs": queue }, "src/queue.rs", "harness proofs::check_push").value, "unread(main.rs: mod queue in a macro or block)");
   const included = 'mod proofs;\ncfg_if::cfg_if! { if #[cfg(kani)] { include!("extra.rs"); } }\n';
   assert.equal(noted({ "lib.rs": included, "proofs.rs": harness }, "proofs.rs", "harness a").value, 'unread(lib.rs: include!("extra.rs") in a macro or block)');
+  // An impl or trait block holds no module items, so an include! in it is no route that the record follows.
+  const methods = 'mod proofs;\nstruct S;\nimpl S { include!("extra.rs"); }\n';
+  assert.equal(noted({ "lib.rs": methods, "proofs.rs": harness, "extra.rs": "" }, "proofs.rs", "harness a").value, 'unread(lib.rs: include!("extra.rs") in a macro or block)');
   const twice = 'mod proofs;\ncfg_if::cfg_if! { if #[cfg(unix)] { #[path = "unix.rs"] mod imp; } else { #[path = "windows.rs"] mod imp; } }\n';
   const both = noted({ "lib.rs": twice, "proofs.rs": harness }, "proofs.rs", "harness a");
   assert.equal(both.value, "unread(lib.rs: mod imp in a macro or block; lib.rs: mod imp in a macro or block)");
@@ -919,8 +922,9 @@ test("generic free functions and local blocks retain their Kani owner", () => {
 
 test("a Kani form in an unsupported Rust owner fails instead of being recorded without context", () => {
   for (const source of [
-    "impl State { fn helper() { kani::assume(true); } }",
-    "trait T { fn helper() { kani::assume(true); } }",
+    "impl State { #[kani::proof] fn helper() {} }",
+    "trait T { #[kani::stub(real, fake)] fn helper() {} }",
+    "impl State { #[kani::should_panic] fn helper() {} }",
     "macro_rules! body { () => { kani::assume(true); } }",
     "fn helper() { wrapper! { kani::assume(true); } }",
     "fn helper() { wrapper!(kani::assume(true)); }",
@@ -1018,6 +1022,63 @@ test("a record without the functions beside its harnesses is changed once, and u
   assertChanged(compared(files), "rust", "previous baseline did not record the functions beside its harnesses");
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   assertUnchanged(compared(files), "rust");
+});
+
+// The template with its state built by `impl kani::Arbitrary` in mod proofs, whose method `any` returns body.
+const arbitrary = (body) => (files) => {
+  rust("let state = State { next: kani::any(), consumed: kani::any() };", "let state: State = kani::any();")(files);
+  rust("    fn inputs()", `    impl kani::Arbitrary for State {\n        fn any() -> Self {\n            ${body}\n        }\n    }\n\n    fn inputs()`)(files);
+};
+const anyState = arbitrary("State { next: kani::any(), consumed: kani::any() }");
+const anyOwner = "proofs::<impl kani::Arbitrary for State>::any";
+
+test("a narrowed input that a Kani Arbitrary impl beside a harness builds is changed", () => {
+  assertChanged(recordedThenEdited(anyState, "rust", rust("next: kani::any()", "next: 0")), "rust", `changed body ${anyOwner}`);
+  assertUnchanged(recordedThenEdited(anyState, "rust", rust("impl kani::Arbitrary for State {", "impl kani :: Arbitrary\n    for State\n    {")), "rust");
+});
+
+test("a Kani assumption in a method records under the method's owner", () => {
+  const assumed = arbitrary("let state = State { next: kani::any(), consumed: kani::any() };\n            kani::assume(state.next <= 6);\n            state");
+  const outcome = recordedThenEdited(assumed, "rust", rust("            kani::assume(state.next <= 6);\n", ""));
+  assertChanged(outcome, "rust", `removed assume state.next <= 6 in ${anyOwner}`);
+  for (const [source, item] of [
+    ["impl State { fn helper() { kani::assume(true); } }", "assume true in <impl State>::helper"],
+    ["trait T { fn helper() { kani::assume(true); } }", "assume true in <trait T>::helper"],
+    ["mod m { impl<T: Copy> From<T> for S { fn from(t: T) -> Self { kani::assume(true); S } } }", "assume true in m::<impl<T:Copy>From<T>for S>::from"],
+  ]) {
+    const files = models();
+    writeFileSync(files.rust, source);
+    assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0, source);
+    assert.ok(item in JSON.parse(readFileSync(files.record, "utf8")).models[files.rust].surface, source);
+  }
+});
+
+test("a record without the methods beside its harnesses is changed once, and unchanged after it is recorded again", () => {
+  const files = models();
+  anyState(files);
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  rewriteStatements(files.record, (record) => {
+    const entry = record.models[files.rust];
+    delete entry.method_bodies;
+    delete entry.surface[`body ${anyOwner}`];
+  });
+  assertChanged(compared(files), "rust", "previous baseline did not record the methods beside its harnesses");
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  assertUnchanged(compared(files), "rust");
+});
+
+test("a move --module renames the owner of a method beside a harness", () => {
+  const files = models();
+  anyState(files);
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  const moved = join(files.dir, "moved/lib.rs");
+  mkdirSync(join(files.dir, "moved"));
+  writeFileSync(moved, readFileSync(files.rust, "utf8").replace("mod proofs", "mod inner"));
+  rmSync(files.rust);
+  assert.equal(baseline(files.dir, "move", files.record, files.rust, moved, "--module", "proofs", "inner").status, 0);
+  assertUnchanged(compared({ ...files, moved }), "moved");
+  edit(moved, "next: kani::any()", "next: 0");
+  assertChanged(compared({ ...files, moved }), "moved", "changed body inner::<impl kani::Arbitrary for State>::any");
 });
 
 const claimBody = "changed body proofs::claim_keeps_invariant";
