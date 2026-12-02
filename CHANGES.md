@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+A Java TLC run that cannot listen on a local port, as under a sandbox that denies network binding, now makes the matrix and mutation runners print an `UNAVAILABLE` line with the remedy and exit 3. TLC's fingerprint set is an RMI object, so every run opens a port, even on one machine. Before this change, each run printed `FAIL ... TLC threw an unexpected exception`, which reads as a model failure, and the agent searched the references for a fix that they do not hold.
+
 Kani baseline comparison reports `added body <function>` for a new proof harness when previously recorded code uses its name. Check whether the new harness shadows a function that an existing proof calls or takes as a function value.
 
 A Kani check, a Lean check or a TLA+ run whose `stderr` reader exits while the check runs, such as `head -n 1`, now exits with its verdict's code. Before this change, the elapsed-time line that could not be written stayed in Python's `stderr` buffer, and the flush at shutdown failed on it again, so a passing check exited 120.

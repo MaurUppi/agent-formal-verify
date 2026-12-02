@@ -307,7 +307,12 @@ class Tlc(_Engine):
         command = [self.java, "-XX:+UseParallelGC", f"-Djava.io.tmpdir={java_tmp}", "-cp", self.jar, "tlc2.TLC", "-workers", chosen_workers,
                    *(["-deadlock"] if reach else []), "-cleanup", "-metadir", str(directory / "states"),
                    "-config", str(directory / "MC.cfg"), str(directory / f"{module}.tla")]
-        return self._run_watched(command, log, progress_label)
+        status, output, timed_out = self._run_watched(command, log, progress_label)
+        # TLC's fingerprint set is an RMI object, so every run exports it on a local port, even on one machine.
+        if "java.rmi.server.ExportException: Listen failed on port" in output:
+            raise runner.Unavailable("UNAVAILABLE TLC could not listen on a local port (java.rmi.server.ExportException), which it needs even on one machine; "
+                                     "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding")
+        return status, output, timed_out
 
 
 class Everystate(_Engine):
