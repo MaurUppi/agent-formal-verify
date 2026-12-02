@@ -39,11 +39,14 @@ def _checked_record(model, project):
     return record
 
 
-def _analyze(model, project, toolchain):
-    """Get Lean's declaration identities and error positions, never infer them from source text."""
+def _analyze(model, project, toolchain, label):
+    """Get Lean's declaration identities and error positions, never infer them from source text.
+
+    While Lean runs, report the elapsed time on stderr as '[lean] <label>: <N>s elapsed'.
+    """
     done = processes.run_captured(["elan", "run", toolchain, "lake", "--dir", str(project), "env", "lean", "--run",
                                    str(HERE / "lean-analysis.lean"), "analyze", str(model)],
-                                  encoding="utf-8", errors="replace")
+                                  label=f"[lean] {label}", encoding="utf-8", errors="replace")
     output = done.stdout + done.stderr
     records = [line.removeprefix("AFV_LEAN ") for line in done.stdout.splitlines() if line.startswith("AFV_LEAN ")]
     if done.returncode != 0 or len(records) != 1:
@@ -184,12 +187,12 @@ def prepare(model, project):
     record = _checked_record(model, project)
     pin = record["toolchain"]
     frozen = {entry["name"] for entry in record["declarations"] if entry["kind"] == "theorem"}
-    original = OriginalChecks(model, frozen, _analyze(model, project, pin))
+    original = OriginalChecks(model, frozen, _analyze(model, project, pin, "unmutated model"))
 
     def check(mutation, work):
         copy = work / model.name
         source = mutation.apply()
         copy.write_text(source, encoding="utf-8")
-        return original.broken_checks(mutation, source, copy, _analyze(copy, project, pin))
+        return original.broken_checks(mutation, source, copy, _analyze(copy, project, pin, f"mutation {mutation.label}"))
 
     return original.targets, check
