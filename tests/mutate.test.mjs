@@ -226,7 +226,7 @@ const leanError = (line, extra = {}) => ({ pos: { line, column: 2 }, data: "unso
 
 const leanAnalysis = (declarations, errors = [], commands = []) => ({ declarations, errors, commands });
 
-function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}) {
+function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}, launch = run) {
   const { dir, project } = leanProject();
   writeFileSync(join(project, "Model/Step.lean"), model);
   const audit = freezeRecord(join(project, "Model/Step.statements"), frozen);
@@ -243,11 +243,12 @@ function leanMutations(model, frozen, baseline, mutations, outcomes, env = {}) {
     '[ "$6" = env ] && [ "$7" != lean ] && { shift 6; exec "$@"; }',
     'echo analyse >> "$TASK_TRACE"',
     '[[ "$9" == */lean-analysis.lean && "${10}" == analyze ]] || { echo "unexpected elan call: $*" >&2; exit 9; }',
+    '[ -z "${TASK_LEAN_DELAY-}" ] || sleep "$TASK_LEAN_DELAY"',
     '[ -z "${TASK_LEAN_NOTE-}" ] || echo "$TASK_LEAN_NOTE"',
     '[ -z "${TASK_LEAN_FAIL-}" ] || exit 1',
     'python3 "$TASK_LEAN_DRIVER" "$TASK_LEAN_CONFIG" "${11}"',
   ].join("\n"));
-  const result = run(dir, "mutate.py", [join(project, "Model/Step.mutations")], {
+  const result = launch(dir, "mutate.py", [join(project, "Model/Step.mutations")], {
     TASK_PROJECT: project, TASK_AUDIT: audit, LEAN_PATH: join(project, ".lake/build/lib/lean"),
     TASK_LEAN_DRIVER: join(logs, "lean-analysis.py"), TASK_LEAN_CONFIG: config, ...env,
   });
@@ -282,6 +283,38 @@ test("the Lean mutation runner reads Lean's output as UTF-8 whatever the locale'
     const result = mutate({ ...env, ...ascii });
     assert.deepEqual([result.status, result.stdout, result.stderr], [utf8.status, utf8.stdout, utf8.stderr]);
   }
+});
+
+// Runs a helper as run() does, with the elapsed-time reports due after 0.05 seconds instead of fifteen.
+function runWithShortProgress(dir, script, args, extra) {
+  const program = [
+    "import runpy, sys",
+    `sys.path.insert(0, ${JSON.stringify(scripts)})`,
+    "import processes",
+    "processes.PROGRESS_DELAY = 0.05",
+    "processes.PROGRESS_INTERVAL = 0.05",
+    `sys.argv = ${JSON.stringify([script, ...args])}`,
+    `runpy.run_path(${JSON.stringify(join(scripts, script))}, run_name='__main__')`,
+  ].join("\n");
+  return spawnSync("python3", ["-B", "-c", program], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: join(dir, "bin") + ":" + process.env.PATH, TASK_TRACE: join(dir, "calls"), ...extra },
+  });
+}
+
+test("long Lean mutant checks report their elapsed time on stderr without changing stdout", () => {
+  const decls = [leanDecl("Step.property", 2)];
+  const mutate = (env, launch) => leanMutations("def step (n : Nat) : Nat := n + 1\n", ["Step.property"], leanAnalysis(decls),
+    noStep + "\nmutation same step\n- n + 1\n+ 1 + n\n", [{ text: ":= n\n", analysis: leanAnalysis(decls, [leanError(2)]) }],
+    env, launch);
+  const quick = mutate();
+  // Lean takes a moment over each elaboration, as a large model does.
+  const slow = mutate({ TASK_LEAN_DELAY: "0.25" }, runWithShortProgress);
+  assert.deepEqual([slow.status, slow.stdout], [quick.status, quick.stdout], slow.stderr);
+  for (const label of ["unmutated model", "mutation no step", "mutation same step"]) {
+    assert.match(slow.stderr, new RegExp(`^\\[lean\\] ${label}: \\d+s elapsed$`, "m"));
+  }
+  excludes(quick.stderr, "elapsed");
 });
 
 test("Lean mutation coverage preserves fully qualified identities and private exemptions", () => {
