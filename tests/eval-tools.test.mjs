@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fixture, removeFixtures, root } from "./helpers.mjs";
@@ -54,16 +54,29 @@ test("prepared evals survive the scaffold's stripped environment without changin
   const first = prepare();
   assert.equal(first.status, 0, first.stderr);
   const stage = first.stdout.trim();
-  assert.match(stage, /^\.evals-tlc\.[^/]+$/);
+  assert.match(stage, /^evals-tlc\.[^/]+$/);
   assert.ok(existsSync(join(dir, stage, "tla-example/case.yaml")));
   assert.equal(existsSync(join(dir, "evals/.tools")), false);
   const result = provide(dir, {}, `${stage}/lib/fixture.sh`);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(dir, "home/.cache/tla", filename), "utf8"), jar);
   const provenance = JSON.parse(readFileSync(join(dir, stage, ".tools/tla/provenance.json"), "utf8"));
-  assert.equal(provenance.source, join(dir, "custom cache", filename));
+  assert.equal(provenance.source, realpathSync(join(dir, "custom cache", filename)));
   assert.equal(provenance.sha256, createHash("sha256").update(jar).digest("hex"));
   assert.notEqual(prepare().stdout.trim(), stage);
+  writeFileSync(join(dir, stage, ".tools/tla", filename), "tampered jar");
+  assert.notEqual(provide(dir, {}, `${stage}/lib/fixture.sh`).status, 0);
+});
+
+test("TLC fixture uses the operator's default cache when no override is selected", () => {
+  const dir = repository();
+  mkdirSync(join(dir, "operator/.cache/tla"), { recursive: true });
+  writeFileSync(join(dir, "operator/.cache/tla", filename), jar);
+  const result = spawnSync("python3", ["-I", join(dir, "evals/lib/tlc-fixture.py"), "provide", join(dir, "operator"), join(dir, "home")], {
+    encoding: "utf8", env: { PATH: process.env.PATH },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(dir, "home/.cache/tla", filename), "utf8"), jar);
 });
 
 test("TLC fixture rejects missing and unpinned explicit jars", () => {
