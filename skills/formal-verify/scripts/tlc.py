@@ -50,6 +50,7 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -224,8 +225,12 @@ class _Engine:
                     elapsed = int(now - start)
                     prefix = f"[{self.log_tag}] {progress_label}: " if progress_label else f"[{self.log_tag}] "
                     body = f"{elapsed}s elapsed: {latest}" if latest else f"{elapsed}s elapsed"
-                    sys.stderr.write(f"{prefix}{body}\n")
-                    sys.stderr.flush()
+                    # Python sets sys.stderr to None when the process starts with stderr closed.
+                    # A closed or unwritable stderr must not fail a run whose checker passed.
+                    if sys.stderr is not None:
+                        with suppress(OSError):
+                            sys.stderr.write(f"{prefix}{body}\n")
+                            sys.stderr.flush()
                     next_report = now + PROGRESS_INTERVAL
                 wait_for = min(remaining, max(0.05, next_report - time.monotonic()))
                 try:
