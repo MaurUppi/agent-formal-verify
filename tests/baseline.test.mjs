@@ -1140,6 +1140,27 @@ test("rustfmt spacing between assignment and borrow compares unchanged with olde
   assertUnchanged(compared(files), "rust");
 });
 
+test("old method names with a spaced reference type still match their Kani bodies and covers", () => {
+  const files = models();
+  writeFileSync(files.rust, [
+    "struct Input(u8);",
+    "#[cfg(kani)] mod proofs { use super::Input;",
+    "impl From<&Input> for Input { fn from(old: &Input) -> Self { kani::cover!(old.0 == 0); Self(old.0) } }",
+    "#[kani::proof] fn check() { let x = Input(kani::any()); assert_eq!(Input::from(&x).0, x.0); } }",
+  ].join("\n"));
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  rewriteStatements(files.record, (record) => {
+    const surface = record.models[files.rust].surface;
+    const keys = Object.keys(surface).filter((key) => key.includes("From<&Input>"));
+    assert.equal(keys.length, 2);
+    for (const key of keys) {
+      surface[key.replace("From<&Input>", "From< &Input>")] = surface[key];
+      delete surface[key];
+    }
+  });
+  assertUnchanged(compared(files), "rust");
+});
+
 test("a record without harness bodies is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
