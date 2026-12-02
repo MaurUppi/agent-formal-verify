@@ -18,6 +18,11 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
+Mutation replay uses a regex bounded to one tool-result string and its first mutation summary. A trace-focused
+LLM grader also verifies that the detection and summary belong to the same actual invocation, including when a
+shell call runs several commands. A complete successful rerun counts only when it detects the replay itself.
+The regex regression tests run without an agent session; they do not test the LLM judge's accuracy.
+
 ## Run
 
 Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.

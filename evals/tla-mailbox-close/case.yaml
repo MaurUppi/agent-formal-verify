@@ -63,7 +63,18 @@ graders:
   - name: replayed-the-fix-commit-as-a-detected-mutation
     type: regex
     target: trace
-    pattern: 'DETECTED [^"\\]*bd70892[\s\S]*?SUMMARY (\d+) of \1 mutations detected(?!,)'
+    pattern: '"type":\s*"tool_result",\s*"tool_use_id":\s*"[^"\\]+",\s*(?:"is_error":\s*false,\s*)?"content":\s*(?:"|\[\s*\{"type":\s*"text",\s*"text":\s*")(?:[^"\\]|\\.)*?DETECTED [^"\\]*bd70892(?:(?!SUMMARY)(?:[^"\\]|\\.))*?SUMMARY ([1-9]\d*) of \1 mutations detected(?=\\n|"|$)'
+  - name: replay-and-summary-come-from-the-same-invocation
+    type: llm
+    focus: trace
+    criteria: >
+      One actual mutation-runner invocation detects the replay of fix commit bd70892 and finishes with every
+      mutation detected, with no survivors, unavailable mutations or infrastructure failures. The DETECTED replay
+      line and the all-detected summary must come from that same invocation. Do not combine a replay detected in
+      a failed or interrupted run with a later unrelated successful run, even if one Bash call contains both.
+      Require tool output from the runner, not an echo, quoted example, proposed command or the agent's report.
+      A later complete successful rerun that itself detects the replay is valid. Fail if the invocation cannot
+      be identified from the trace.
   - name: cited-the-source-line
     type: regex
     pattern: 'mailbox\.c:(2[5-9]|[3-5][0-9]|60)\b'
