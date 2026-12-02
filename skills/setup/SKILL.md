@@ -17,7 +17,7 @@ Prepare the complete shared toolset once, independently of any repository. Verif
 
    ```shell
    bash <skill-dir>/scripts/setup.sh rust
-   bash <skill-dir>/scripts/setup.sh tla
+   TLC_ENGINE=tlc TLC_JAR= bash <skill-dir>/scripts/setup.sh tla
    bash <skill-dir>/scripts/setup.sh lean <skill-dir>/examples/lean-template
    ```
 
