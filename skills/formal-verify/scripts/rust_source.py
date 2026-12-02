@@ -78,9 +78,8 @@ def normalized(source):
     operator characters, so `& &x` stays apart from `&&x`.
     """
     lexed = rust_masks(source)
-    text, inside = lexed.uncommented, set()
-    for start, end in lexed.literals:
-        inside.update(range(start, end))
+    text = lexed.uncommented
+    inside = {i for start, end in lexed.literals for i in range(start, end)}
 
     def kind(i):
         if i in inside or WORD.match(text, i):
