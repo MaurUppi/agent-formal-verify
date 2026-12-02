@@ -40,7 +40,9 @@ Mutations file (a line starting with # is a comment):
 
 A TLA+ or Rust mutation needs one detects line, and a Lean mutation takes
 none. The runner reads every mutation and applies it to the model's text
-before it runs any tool, so a malformed mutation stops the run first.
+before it runs any tool, so a malformed mutation stops the run first. It
+prints a FAIL line for each malformed mutation, and names the lines where
+- text that occurs more than once starts.
 
 Usage: mutate.py <Name.mutations>
   The environment settings of tlc-matrix.sh apply to TLA+ mutations.
@@ -145,26 +147,41 @@ def parse(path):
     return mutations
 
 
+def occurrences(text, old):
+    """Return the start of each occurrence of old in text that does not overlap an earlier one."""
+    starts = []
+    start = text.find(old) if old else -1
+    while start >= 0:
+        starts.append(start)
+        start = text.find(old, start + len(old))
+    return starts
+
+
 def make_mutation(label, directives, model, text, language):
-    """Validate one mutation and locate its edit in the original model."""
+    """Validate one mutation and locate its edit in the original model.
+
+    Raises:
+        ValueError: the mutation is malformed, or its - text does not occur exactly once in the model.
+    """
     lines = {keyword: [rest for word, rest in directives if word == keyword] for keyword in DIRECTIVES}
     for keyword in SINGLE:
         if len(lines[keyword]) > 1:
-            stop(f"mutation '{label}' has two {keyword} lines")
+            raise ValueError(f"mutation '{label}' has two {keyword} lines")
     if lines["detects"] and not language.needs_detects:
-        stop(f"mutation '{label}': {language.name} mutations take no detects line; the runner names the theorems that fail")
+        raise ValueError(f"mutation '{label}': {language.name} mutations take no detects line; the runner names the theorems that fail")
     if language.needs_detects and not lines["detects"]:
-        stop(f"mutation '{label}' has no detects line")
+        raise ValueError(f"mutation '{label}' has no detects line")
     if lines["only"] and not language.takes_only:
-        stop(f"mutation '{label}': {language.name} mutations do not support 'only'")
+        raise ValueError(f"mutation '{label}': {language.name} mutations do not support 'only'")
     old = "\n".join(lines["-"])
-    start = text.find(old) if old else -1
-    if start < 0 or text.find(old, start + len(old)) >= 0:
-        count = text.count(old) if old else 0
-        stop(f"mutation '{label}': its - text occurs {count} times in {model}, want 1")
+    starts = occurrences(text, old)
+    if len(starts) != 1:
+        where = sorted({text.count("\n", 0, start) + 1 for start in starts})
+        at = f" (lines {', '.join(map(str, where))})" if len(starts) > 1 else ""
+        raise ValueError(f"mutation '{label}': its - text occurs {len(starts)} times in {model}, want 1{at}")
     detects, only = (lines[keyword][0].strip() if lines[keyword] else "" for keyword in SINGLE)
     new = "\n".join(lines["+"])
-    return Mutation(label, detects, only, old, new, text, start)
+    return Mutation(label, detects, only, old, new, text, starts[0])
 
 
 def check_tla(plan, checker, mutation, work):
@@ -307,7 +324,16 @@ def main():
     if model is None:
         stop(f"no {', '.join(model.name for model in models[:-1])} or {models[-1].name} beside {path}")
     language, text = LANGUAGES[model.suffix], model.read_text(encoding="utf-8")
-    mutations = [make_mutation(label, directives, model, text, language) for label, directives in parse(path)]
+    mutations, errors = [], []
+    for label, directives in parse(path):
+        try:
+            mutations.append(make_mutation(label, directives, model, text, language))
+        except ValueError as error:
+            errors.append(error)
+    for error in errors:
+        print(f"FAIL {error}")
+    if errors:
+        sys.exit(1)
     with contextlib.ExitStack() as run:
         prepared = language.runner(model, mutations, run)
         storage.warn_runtime()
