@@ -874,14 +874,18 @@ test("long TLC runs forward elapsed time and Progress updates to stderr without 
     `sys.argv = ['tlc.py', ${JSON.stringify(join(dir, "One.matrix"))}]`,
     "sys.exit(tlc.main())",
   ].join("; ");
-  const result = spawnSync("python3", ["-B", "-c", script], {
+  const options = {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, JAVA: java, TLC_JAR: join(dir, "tools.jar") },
-  });
+  };
+  const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
   assert.match(result.stderr, /\[tlc\] One n=1: \d+s elapsed: Progress\(42\)/);
+  const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
+  assert.equal(silent.status, 0, silent.stdout);
+  assert.equal(silent.stdout, result.stdout);
 });
 
 function runTlcRunner(dir, javaBody, matrixLines, extraEnv = {}, keepResults = true) {
