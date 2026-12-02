@@ -29,6 +29,20 @@ clone_tree() {
   cp -cR "$1" "$2" 2> /dev/null || cp -R --reflink=auto "$1" "$2"
 }
 
+# On macOS, /usr/bin/git, cc, ld and make are xcrun shims. xcrun caches where each tool lives in the per-user temp
+# directory, keyed by the HOME string. The run's sandbox cannot write that cache, and there a shim with no cached
+# entry exits 72 with "couldn't create cache file". The scaffold runs outside the sandbox, so it fills the cache for
+# the run's HOME, spelled both as given and with symbolic links resolved (/tmp and /private/tmp).
+warm_xcrun() {
+  local home tool
+  command -v xcrun > /dev/null || return 0
+  for home in "$HOME" "$(cd "$HOME" && pwd -P)"; do
+    for tool in git cc ld make; do
+      HOME=$home xcrun --find "$tool" > /dev/null
+    done
+  done
+}
+
 # Gives the run's home directory the checker installations that the setup helper looks for there: the TLC jar
 # (tla), the Lean toolchain that lean/lean-toolchain pins (lean), or the Kani bundle and its Rust toolchain (rust).
 # They are cloned from the installations of the user running the suite, which /agent-formal-verify:setup prepares.
@@ -36,6 +50,7 @@ clone_tree() {
 provide_tools() {
   local real tool pin name bundle target
   real=$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')
+  warm_xcrun
   for tool in "$@"; do
     case $tool in
       tla)

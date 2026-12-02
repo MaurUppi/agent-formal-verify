@@ -18,17 +18,11 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
-Baseline ordering is one regex criterion over the full trace. It requires a successful record and a later
-successful model edit, and rejects a successful model edit before the first record. The prompt requires model
-and harness changes through `Edit` or `Write`; shell edits and moves are outside this criterion's observable
-contract. Paths must be relative to the repository or absolute under the run's reported working directory.
-The grader correlates tool-use IDs with successful results, accepts either field order, and gives no credit to
-an empty or read-only trace. It does not prove that an agent obeyed the editing contract or that printed checker
-output was not fabricated. Regression tests include long traces with the evidence in the middle.
-The successful record result must match the ID of a Bash call that invokes `baseline.py record` directly.
-Supported forms include a bare, relative, absolute or quoted helper path, an optional Python 3 interpreter,
-simple environment assignments and a leading `cd ... &&`. Wrapper scripts, `python3 -c`, shell chains, pipes
-and redirects are not credited. Reading a previous run's output with `cat` cannot satisfy the criterion.
+Baseline ordering is checked one trace line at a time. The first line that either holds a tool result reporting `RECORDED` for the case's baseline file or calls `Edit` or `Write` on the model must be the record, and a model edit must follow it. A model edit before the record fails the grader, even an edit that failed. Edits made through the shell are outside what the grader sees.
+
+Graders that read checker output (`SYNC`, the baseline `SUMMARY`, the reach, harness and witness lines) match only within a tool-result line, so a reply that quotes the expected output does not satisfy them.
+
+The runner evaluates `regex` graders with JavaScriptCore, the engine that Bun embeds, not Node's V8. JavaScriptCore can report no match for a pattern built from long chains of nested lookaheads where V8 finds one, so such a pattern can pass the Node tests in `tests/` and still fail every real trace. Keep a trace pattern to single message lines where possible, and check a changed pattern with Bun against a kept trace: `--keep-temp` keeps each run's `out/trace.jsonl`.
 
 Mutation replay uses a regex over the full trace, bounded to one successful tool-result string with one
 mutation summary. The prompt requires a separate Bash call for each mutation-runner invocation. Detection from
@@ -42,7 +36,7 @@ Reading a previous run's output with `cat` cannot satisfy the criterion.
 
 ## Run
 
-Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space.
+Prepare TLC, Lean and Kani with `/agent-formal-verify:setup` first. Each case's scaffold builds the repository from the case's `commits/` directory and clones the checker installations from your home directory into the run's own home directory, because a run starts with an empty home and its sandbox may not read yours. The clones are copy-on-write on APFS, so the Lean and Rust toolchains take seconds and no extra space. On macOS the scaffold also looks up `git`, `cc`, `ld` and `make` with `xcrun` under the run's home directory, because the shims in `/usr/bin` fail inside the run's sandbox unless xcrun's cache already holds that lookup.
 
 For TLC installed through `TLC_CACHE` or `TLC_JAR`, prepare a fresh eval directory before running the suite.
 Claude Code removes those variables from the scaffold environment, so exporting them alone is insufficient.
@@ -72,9 +66,13 @@ From the repository root:
 claude plugin eval . --scaffold --allow-tools Bash Write Edit --runs 1 --no-publish
 ```
 
-`--scaffold` runs the case scripts, which only write the fixture repository and the run's home directory. Add `--case kani-frame-size` to run one case. Each run is a full agent session that can take up to an hour and costs API usage, so CI does not run the suite. Results go to `evals/results/`, which git ignores.
+`--scaffold` runs the case scripts, which only write the fixture repository, the run's home directory and, on macOS, xcrun's cache. Add `--case kani-frame-size` to run one case. Each run is a full agent session that can take up to an hour and costs API usage, so CI does not run the suite. Results go to `evals/results/`, which git ignores.
 
 The cases disallow the `Agent` tool, so the agent follows the skill's single-thread path and every helper call stays in the transcript that the graders read.
+
+## Known limits
+
+On macOS the run's sandbox denies listening sockets, and TLC opens one for every model check ([#383](https://github.com/michael-denyer/agent-formal-verify/issues/383)). Until that issue is fixed, `tla-mailbox-close` cannot pass the graders that need TLC output, `added-a-passing-reach-witness` and `replayed-the-fix-commit-as-a-detected-mutation`, with or without the plugin.
 
 ## Change a fixture
 
