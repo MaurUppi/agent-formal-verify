@@ -69,7 +69,10 @@ test("npm packs the tracked skills and entry points after a local example build"
   });
   const expected = ["package.json", "README.md", "LICENSE", "CHANGES.md", "opencode.mjs",
     ...tracked.filter((path) => path.startsWith("skills/"))];
-  assert.deepEqual(JSON.parse(listing)[0].files.map((file) => file.path).sort(), expected.sort());
+  // npm 12 keys the listing by package name. Earlier versions return an array.
+  const packages = Object.values(JSON.parse(listing));
+  assert.equal(packages.length, 1);
+  assert.deepEqual(packages[0].files.map((file) => file.path).sort(), expected.sort());
 });
 
 async function register(entry, existing = []) {
