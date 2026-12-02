@@ -39,7 +39,7 @@ provide_tools() {
   for tool in "$@"; do
     case $tool in
       tla)
-        clone_tree "$real/.cache/tla" "$HOME/.cache/tla"
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/tlc-fixture.py" provide "$real" "$HOME"
         ;;
       lean)
         pin=$(tr -d '[:space:]' < lean/lean-toolchain)
