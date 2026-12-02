@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 // Every test file imports this module, so each helper a test starts sees its own settings at their defaults
 // unless the test sets them, whatever the developer's shell exports.
+delete process.env.TLC_ENGINE;
+delete process.env.EVERYSTATE;
 delete process.env.TLC_TIMEOUT;
 delete process.env.TLC_WORKERS;
 delete process.env.TLC_CACHE;
@@ -67,7 +69,17 @@ export function installKani(dir, config = {}) {
   return dir;
 }
 export function fakeTlc(dir, body) {
-  return command(dir, "tlc-java", '[[ "$*" == *"-help"* ]] && exit 0\n[ "$1" = "-version" ] && exit 0\n' + body);
+  return command(dir, "tlc-java", [
+    'if [[ "$*" == *"-help"* ]]; then',
+    '  echo "TLC - provides model checking and simulation of TLA+ specifications - Version 2.19 of 08 August 2024"',
+    '  exit 0',
+    'fi',
+    '[ "$1" = "-version" ] && exit 0',
+    body,
+  ].join("\n"));
+}
+export function fakeEverystate(dir, body, version = "0.4.6") {
+  return command(dir, "everystate", `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }\n` + body);
 }
 export const leanPin = "leanprover/lean4:v4.34.1";
 // A fake elan line that lists the pin as installed, as the Lean checker asks before any elan run.
