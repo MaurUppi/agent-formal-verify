@@ -547,9 +547,9 @@ def kani_surface(path, reader):
         if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
             read.append((start, end))
             attributes.setdefault(owner_at(start, attribute=True), []).append(item)
-    def body(function):
+    def body(function, start):
         # Each cover is an item of its own, so an added cover leaves the body as it was.
-        kept, start = [], function.body
+        kept = []
         for begin, end in covers:
             if function.body < begin < function.end:
                 kept.append(text[start:begin])
@@ -566,14 +566,14 @@ def kani_surface(path, reader):
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
         value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
         spans.append((match.start(), f"harness {harness.name}", value))
-        spans.append((harness.body, f"body {harness.name}", body(harness)))
+        spans.append((harness.body, f"body {harness.name}", body(harness, harness.body)))
     # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
     for function in functions:
         nested = any(other.body < function.start < other.end for other in functions)
         if function not in harnesses and not nested and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            spans.append((function.body, f"body {function.name}", body(function)))
+            spans.append((function.body, f"body {function.name}", body(function, function.start)))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
