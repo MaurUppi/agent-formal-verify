@@ -224,6 +224,7 @@ def tla_runner(spec, mutations):
             stop(f"mutation '{mutation.label}': {error}")
     checker = tlc.engine()
     with tempfile.TemporaryDirectory(prefix="formal-tlc-originals-", dir=storage.ensure_temp_root()) as temporary:
+        print(f"ENGINE {checker.label}", flush=True)
         try:
             plan.check_originals(checker, [(mutation.detects, mutation.only) for mutation in mutations], Path(temporary))
         except ValueError as error:

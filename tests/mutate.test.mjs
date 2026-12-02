@@ -57,6 +57,7 @@ test("the mutation runner checks each TLA+ mutation against its one property and
     "+ x' = x + 2 \\* BUG",
   ]);
   assert.equal(result.stdout, [
+    "ENGINE TLC 2.19 (custom JAR)",
     "DETECTED skip a step: Small fails in run 'n=4' (Invariant Small is violated)",
     "UNCOVERED Ends",
     "UNCOVERED Other",
@@ -69,13 +70,13 @@ test("the mutation runner checks each TLA+ mutation against its one property and
 
 test("the mutation runner finds its spec's matrix section however the spec line writes the path", () => {
   const { result } = tlaMutations(["check INVARIANTS Small"], ["mutation skip", "detects Small", "only n=4", "- x' = x + 1", "+ x' = x + 2 \\* BUG"], undefined, "./One.tla");
-  assert.equal(result.stdout, "DETECTED skip: Small fails in run 'n=4' (Invariant Small is violated)\nSUMMARY 1 of 1 mutations detected\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nDETECTED skip: Small fails in run 'n=4' (Invariant Small is violated)\nSUMMARY 1 of 1 mutations detected\n");
   assert.equal(result.status, 0);
 });
 
 test("the mutation runner fails a mutation that every run still passes", () => {
   const { result } = tlaMutations(["check INVARIANTS Small"], ["mutation harmless", "detects Small", "- x + 1", "+ 1 + x"]);
-  assert.equal(result.stdout, "MISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nMISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
   assert.equal(result.status, 1);
 });
 
@@ -127,7 +128,7 @@ test("TLA mutation plans keep check order and reset checks at repeated spec sect
     ["spec One.tla", "check INVARIANT Small", "run first | N=4", "spec ./One.tla", "run unchecked | N=5"],
   ]) {
     const { dir, result } = tlaMutations([], ["mutation harmless", "detects Small", "- x + 1", "+ 1 + x"], undefined, undefined, matrix);
-    assert.equal(result.stdout, "MISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
+    assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nMISSED harmless\nSUMMARY 0 of 1 mutations detected\n");
     assert.equal(readFileSync(join(dir, "calls"), "utf8"), "SPECIFICATION Spec\nINVARIANT Small\n".repeat(2));
   }
 });
@@ -149,19 +150,26 @@ test("the mutation runner checks the unmutated TLA+ spec on every selected run b
     "mutation stall", "detects Broken", "- x + 1", "+ x \\* BUG",
   ].join("\n") + "\n");
   writeFileSync(join(dir, "tools.jar"), "user supplied");
-  // TLC records whether each run holds a mutation, and fails Broken on the unmutated spec too.
+  // Each checker records whether a run holds a mutation and fails Broken on the unmutated spec too.
   // Small applies to both runs, so the unmutated spec runs three times before Broken fails.
-  const java = fakeTlc(dir, [
+  const check = [
     'for last; do :; done',
     'if grep -q BUG "$last"; then echo mutated; else echo unmutated; fi >> "$TASK_TRACE"',
     'if grep -q Broken "$(dirname "$last")/MC.cfg"; then echo "Error: Invariant Broken is violated."; exit 12; fi',
     'echo "Model checking completed. No error has been found."',
-  ].join("\n"));
-  const result = run(dir, "mutate.py", [join(dir, "One.mutations")], { JAVA: java, TLC_JAR: join(dir, "tools.jar") });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /^FAIL unmutated model did not pass Broken: FAIL One n=5: Error: Invariant Broken is violated\./);
-  excludes(result.stdout, "skip");
-  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "unmutated\n".repeat(3));
+  ].join("\n");
+  for (const [engine, env] of [
+    ["TLC 2.19 (custom JAR)", { JAVA: fakeTlc(dir, check), TLC_JAR: join(dir, "tools.jar") }],
+    ["everystate 0.4.6", { TLC_ENGINE: "everystate", EVERYSTATE: fakeEverystate(dir, check) }],
+  ]) {
+    const calls = join(dir, engine + ".calls");
+    const result = run(dir, "mutate.py", [join(dir, "One.mutations")], { ...env, TASK_TRACE: calls });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.ok(result.stdout.startsWith(`ENGINE ${engine}\nFAIL unmutated model did not pass Broken: FAIL One n=5: Error: Invariant Broken is violated.`), result.stdout);
+    excludes(result.stdout, "skip");
+    excludes(result.stdout, "SUMMARY");
+    assert.equal(readFileSync(calls, "utf8"), "unmutated\n".repeat(3));
+  }
 });
 
 test("the mutation runner rejects text that is absent or repeated, and a property the matrix does not check", () => {
@@ -767,6 +775,7 @@ test("mutate.py supports TLC_ENGINE=everystate without Java, passes -lncheck fin
   });
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.equal(res.stdout, [
+    "ENGINE everystate 0.4.6",
     "DETECTED stall: Ends fails in run 'n=4' (Temporal property Ends was violated)",
     "DETECTED unreached: reach:Full fails in run 'n=4' (the model never reaches this state)",
     "SUMMARY 2 of 2 mutations detected (everystate 0.4.6)",

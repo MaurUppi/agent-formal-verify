@@ -54,7 +54,7 @@ Then ask the user whether to add an independent review of each model's propertie
 Prepare tools after picking targets and before launching agents. The helpers are in this skill's `scripts/` directory. Stay in the target repository and run each helper with `bash` and its absolute path. Pass absolute paths to models and matrices. [Tool setup](references/setup.md) describes the pins, caches and environment settings.
 
 - When a target needs Kani, run `bash <skill-dir>/scripts/setup.sh rust`. Before any agent starts, declare `cfg(kani)` in each target crate's `Cargo.toml`, a moved harness's production crate among them, as the Kani template's `[lints.rust]` entry does, or under `[workspace.lints.rust]` when the crate sets `lints.workspace = true`. Without it, rustc warns about every harness module, and a build with `-D warnings` fails.
-- When a target needs TLA+, run `bash <skill-dir>/scripts/setup.sh tla` (TLC is the default; set `TLC_ENGINE=everystate` for the optional native engine described in [tool setup](references/setup.md)).
+- When a target needs TLA+, run `bash <skill-dir>/scripts/setup.sh tla` with the selected engine. Java TLC is the default. For a native run, use `TLC_ENGINE=everystate` and any `EVERYSTATE` binary path from [tool setup](references/setup.md). Reuse the setup settings for baseline checks, mutations and final reruns.
 - When a target needs Lean, every Lean model in the repository shares one Lake project. If the repository has none, copy `lakefile.toml`, `lake-manifest.json` and `lean-toolchain` from `<skill-dir>/examples/lean-template/` to `lean/` in the target repository, once. Then run `bash <skill-dir>/scripts/setup.sh lean <absolute-model-project-path>`.
 
 Require a successful exit and a `READY` line from each command. A helper that cannot run prints `UNAVAILABLE` and exits 3. Report it as "not checked" with its remedy. It is neither a pass nor a failure of the model. A check that ran and failed exits 1; usage errors exit 2. The setup helper reuses ready tools and installs a missing Lean pin, so the user does not need to rerun `/agent-formal-verify:setup` when a target or pin changes. Keep the installed skill files read-only and copy templates into the target repository.
@@ -81,7 +81,7 @@ Spawn one agent per target, in parallel when supported. Use the host runtime's a
 
 - the target's row from the table, with its source files and line ranges;
 - the model's name, `<Name>`, which for a new Kani harness is the stem of its production file, such as `lib`, and for a Lean target the absolute path of the Lake project, or for Kani the absolute path of the crate;
-- the absolute path of this skill's directory as `<skill-dir>`, and any `JAVA` setting;
+- the absolute path of this skill's directory as `<skill-dir>`, and for TLA+ the selected `TLC_ENGINE` plus any `EVERYSTATE`, `JAVA`, `TLC_JAR` or `TLC_CACHE` settings used during setup;
 - the instruction to read `<skill-dir>/references/tla-brief.md` for a protocol, `<skill-dir>/references/lean-brief.md` for arithmetic, or `<skill-dir>/references/rust-brief.md` for a Rust function, in full and to follow it;
 - for an existing model, its files.
 

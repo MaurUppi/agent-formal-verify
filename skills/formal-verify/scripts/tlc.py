@@ -275,16 +275,25 @@ class Tlc(_Engine):
         if status and "TLC - provides model checking" not in output:
             raise runner.Unavailable(f"UNAVAILABLE tlc2.TLC cannot run from {self.jar}; save a working JAR from {self.release} "
                                      f"or set TLC_JAR\n{output.rstrip()}")
-        self.label = "TLC (custom JAR)" if supplied else f"TLC {self.version}"
+        # The TLC version in the help banner and the tla2tools release tag use different numbering.
+        banner = re.search(r"^\s*(?:TLC - provides model checking[^\n]*? - Version |TLC2 Version )([0-9][\w.+-]*)", output, re.MULTILINE)
+        checker = f"TLC {banner[1]}" if banner else "TLC"
+        jar_source = "custom JAR" if supplied else f"tla2tools {self.version}"
+        if supplied and not banner:
+            jar_source += f", version unreported, sha256 {self._jar_digest()}"
+        self.label = f"{checker} ({jar_source})"
         self.ready_line = f"READY TLC {self.jar}"
+
+    def _jar_digest(self):
+        try:
+            return hashlib.sha256(Path(self.jar).read_bytes()).hexdigest()
+        except OSError as error:
+            raise runner.Unavailable(f"UNAVAILABLE cannot read {self.jar}; check its permissions") from error
 
     def _check_pinned_jar(self):
         if not Path(self.jar).is_file():
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} is missing; save tla2tools.jar from {self.release} there, or set TLC_JAR")
-        try:
-            got = hashlib.sha256(Path(self.jar).read_bytes()).hexdigest()
-        except OSError as error:
-            raise runner.Unavailable(f"UNAVAILABLE cannot read {self.jar}; check its permissions") from error
+        got = self._jar_digest()
         if got != self.sha256:
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} has sha256 {got}, want {self.sha256}")
 
@@ -790,6 +799,7 @@ def main():
     checker = engine()
     report_path = validate_report_path(os.environ.get("TLC_HTML_REPORT", ""))
     with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
+        print(f"ENGINE {checker.label}", flush=True)
         matrix_runner = Runner(checker, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result)), flush=True), Path(work),
                                keep_results=report_path is not None)
         for task in MatrixPlan(matrix):

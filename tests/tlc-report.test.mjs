@@ -435,6 +435,7 @@ test("tlc-matrix.sh writes HTML report for mixed PASS, FAIL, and reach WITNESS w
   assert.equal(withReport.stdout, without.stdout);
   assert.ok(existsSync(reportPath), "expected HTML report file to be created");
   const html = readFileSync(reportPath, "utf8");
+  includes(html, "<span>Engine: <code>TLC 2.19 (custom JAR)</code></span>");
   includes(html, "checks.matrix");
   includes(html, "<td>One</td><td>ok</td>");
   includes(html, "4 distinct states found");
@@ -717,7 +718,8 @@ test("tlc-matrix.sh exits 3 when the report cannot be written after passing runs
     });
     assert.equal(res.status, status, res.stdout + res.stderr);
     const lines = res.stdout.trimEnd().split("\n");
-    includes(lines[0], outcome);
+    assert.equal(lines[0], "ENGINE TLC 2.19 (custom JAR)");
+    includes(lines[1], outcome);
     includes(lines.at(-2), "SUMMARY ");
     assert.match(lines.at(-1), /^UNAVAILABLE TLC_HTML_REPORT='[^']+report\.html' could not be written: .+; set it to a file in an existing directory/);
     excludes(res.stderr, "Traceback");

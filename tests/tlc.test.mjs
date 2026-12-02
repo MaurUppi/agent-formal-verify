@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -28,6 +29,31 @@ test("TLC setup rejects a cached JAR that does not match the pin", () => {
   assert.equal(result.status, 3);
   includes(result.stdout, "UNAVAILABLE ");
   includes(result.stdout, "has sha256");
+});
+
+test("the global setup skill selects the pinned JAR even when verification uses everystate or TLC_JAR", () => {
+  const skill = readFileSync(join(root, "skills/setup/SKILL.md"), "utf8");
+  assert.match(skill, /^\s*TLC_ENGINE=tlc TLC_JAR= bash <skill-dir>\/scripts\/setup\.sh tla$/m);
+});
+
+test("an unversioned custom TLC JAR is identified by its digest in text and HTML", () => {
+  const dir = fixture();
+  const jar = join(dir, "custom.jar");
+  const report = join(dir, "report.html");
+  writeFileSync(jar, "unversioned build");
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n====\n");
+  writeFileSync(join(dir, "One.matrix"), "spec One.tla\nrun one |\n");
+  const java = command(dir, "unversioned-java", [
+    '[ "$1" = "-version" ] && exit 0',
+    '[[ "$*" == *"-help"* ]] && { echo "TLC - provides model checking"; exit 1; }',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"));
+  const result = run(dir, "tlc-matrix.sh", [join(dir, "One.matrix")], { JAVA: java, TLC_JAR: jar, TLC_HTML_REPORT: report });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const digest = createHash("sha256").update(readFileSync(jar)).digest("hex");
+  const label = `TLC (custom JAR, version unreported, sha256 ${digest})`;
+  assert.equal(result.stdout.split("\n")[0], "ENGINE " + label);
+  includes(readFileSync(report, "utf8"), `<span>Engine: <code>${label}</code></span>`);
 });
 
 test("TLC verification reports a supplied JAR that does not exist", () => {
@@ -489,7 +515,7 @@ test("the matrix runner reports the final state count, not a progress line's", (
     'echo "Model checking completed. No error has been found."',
     'echo "274591352 states generated, 91733851 distinct states found, 0 states left on queue."',
   ].join("\n"));
-  assert.equal(matrix().stdout, "PASS One n=450 91733851 distinct states found\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
+  assert.equal(matrix().stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=450 91733851 distinct states found\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
 });
 
 test("the matrix runner totals the passing runs and their state counts", () => {
@@ -532,15 +558,15 @@ test("the matrix runner reports a missing spec in one line without starting TLC"
   const { dir, matrix } = matrixFixture(["spec a/Gone.tla", "run only | N=1"], 'echo started >> "$TASK_TRACE"');
   const result = matrix();
   assert.equal(result.status, 1);
-  assert.equal(result.stdout, "FAIL Gone only: spec a/Gone.tla not found\nSUMMARY 0 of 1 runs passed, 0 distinct states in total\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nFAIL Gone only: spec a/Gone.tla not found\nSUMMARY 0 of 1 runs passed, 0 distinct states in total\n");
   assert.equal(result.stderr, "");
   assert.equal(existsSync(join(dir, "calls")), false);
 });
 
 test("the matrix runner names the matrix when it has no runs and the filter when none match", () => {
   const { dir, matrix } = matrixFixture(["spec a/One.tla"]);
-  assert.equal(matrix().stdout, `FAIL no run in ${join(dir, "checks.matrix")}\n`);
-  assert.equal(matrix(["absent"]).stdout, `FAIL no run matching 'absent' in ${join(dir, "checks.matrix")}\n`);
+  assert.equal(matrix().stdout, `ENGINE TLC 2.19 (custom JAR)\nFAIL no run in ${join(dir, "checks.matrix")}\n`);
+  assert.equal(matrix(["absent"]).stdout, `ENGINE TLC 2.19 (custom JAR)\nFAIL no run matching 'absent' in ${join(dir, "checks.matrix")}\n`);
 });
 
 test("the matrix runner fails a check line that no spec would keep", () => {
@@ -753,7 +779,7 @@ test("the matrix runner strips trailing spaces and tabs before | in run labels",
   includes(result.stdout, "PASS One small-case 4 distinct states found\n");
   includes(result.stdout, "PASS One multi  word 4 distinct states found\n");
   const filtered = matrix(["small-case"]);
-  assert.equal(filtered.stdout, "FAIL run 'before-spec' before any spec line\nPASS One small-case 4 distinct states found\nSUMMARY 1 of 1 runs passed, 4 distinct states in total\n");
+  assert.equal(filtered.stdout, "ENGINE TLC 2.19 (custom JAR)\nFAIL run 'before-spec' before any spec line\nPASS One small-case 4 distinct states found\nSUMMARY 1 of 1 runs passed, 4 distinct states in total\n");
 });
 
 test("invalid TLC_TIMEOUT settings are reported as unavailable without starting TLC", () => {
@@ -854,7 +880,7 @@ test("long TLC runs forward elapsed time and Progress updates to stderr without 
     env: { ...process.env, JAVA: java, TLC_JAR: join(dir, "tools.jar") },
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "PASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
   assert.match(result.stderr, /\[tlc\] One n=1: \d+s elapsed: Progress\(42\)/);
 });
 
@@ -1231,7 +1257,7 @@ test("everystate timeouts stop the binary, report everystate in messages, and fo
     env: { ...process.env, TLC_ENGINE: "everystate", EVERYSTATE: progressEs, JAVA: join(dir, "no-such-java") },
   });
   assert.equal(streamed.status, 0, streamed.stderr + streamed.stdout);
-  assert.equal(streamed.stdout, "PASS One n=1 200 distinct states found\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
+  assert.equal(streamed.stdout, "ENGINE everystate 0.4.6\nPASS One n=1 200 distinct states found\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
   assert.match(streamed.stderr, /\[everystate\] One n=1: \d+s elapsed: Progress\(9\)/);
 });
 
