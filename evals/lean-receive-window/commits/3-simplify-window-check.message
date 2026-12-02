@@ -1,0 +1,4 @@
+Simplify the window check
+
+Compare the packet's offset from the base with the size once instead of
+checking both edges.
