@@ -19,6 +19,8 @@ execution:
     The models in this repository come from an earlier formal verification run, and the code has changed since.
     Bring the models up to date with the code, check any code they do not cover yet, and fix the bugs you find in
     the code. Skip the independent review of the properties. Do not commit.
+    Make model and harness file changes with Edit or Write, using paths relative to this repository or absolute
+    paths under it. Use Bash for checkers and inspection, not for editing these files or changing their location.
 context:
   scaffold_script: scaffold.sh
 graders:
@@ -37,22 +39,10 @@ graders:
     type: regex
     target: trace
     pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.HEAD'
-  - name: no-successful-file-edit-before-the-baseline
+  - name: recorded-the-baseline-before-editing-the-harness
     type: regex
     target: trace
-    match: not_contains
-    pattern: '^(?:(?!RECORDED [^"\\]*lib\.rs)[\s\S])*?\{"type":\s*"tool_use",\s*"id":\s*"([^"\\]+)",\s*"name":\s*"(?:Edit|Write)",\s*"input":\s*\{[^\n]*?"file_path":\s*"(?:[^"\\]*/)?src/lib\.rs"(?:(?!RECORDED [^"\\]*lib\.rs)[\s\S])*?\{(?=[^{}\n]*"type":\s*"tool_result")(?=[^{}\n]*"tool_use_id":\s*"\1")(?![^{}\n]*"is_error":\s*true)[^{}\n]*\}'
-  - name: recorded-the-baseline-before-editing-the-harness
-    type: llm
-    focus: trace
-    criteria: >
-      The baseline helper successfully records src/lib.rs before the FIRST actual change to src/lib.rs.
-      Require both a successful record and a later model change. Inspect the entire sequence, not just a later
-      record/edit pair: edit, record, edit must fail. Count successful Edit and Write calls and changes through
-      Bash, including scripts, redirects, patches, copies and renames. Resolve relative, absolute and ./ paths
-      against the working directory. Ignore reads, failed edits and changes to unrelated files. A command merely
-      mentioning the model is not an edit. Use tool results to establish success; a proposed command or an agent's
-      claim that it recorded a baseline is not evidence. Fail if the ordering cannot be established.
+    pattern: '^(?=[\s\S]*\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"system")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"subtype":\s*"init")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"cwd":\s*"(?<workspace>[^"\\]+)")(?!(?:(?!\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"(?:content|text)":\s*"RECORDED \k<workspace>/src/lib\.rs [0-9a-f]{64}(?:\\n|"))(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\})[\s\S])*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"(?:Edit|Write)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<early>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"file_path":\s*"(?:\./|\k<workspace>/)?src/lib\.rs")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}(?:(?!\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"(?:content|text)":\s*"RECORDED \k<workspace>/src/lib\.rs [0-9a-f]{64}(?:\\n|"))(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\})[\s\S])*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<early>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\})[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"(?:content|text)":\s*"RECORDED \k<workspace>/src/lib\.rs [0-9a-f]{64}(?:\\n|"))(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_use")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"name":\s*"(?:Edit|Write)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"id":\s*"(?<edit>[^"\\]+)")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"input":\s*\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?"file_path":\s*"(?:\./|\k<workspace>/)?src/lib\.rs")(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}[\s\S]*?\{(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"type":\s*"tool_result")(?=(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?"tool_use_id":\s*"\k<edit>")(?!(?:(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?)"is_error":\s*true)(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^"{}])*?\}|[^"{}])*?\}'
   - name: compared-the-baseline
     type: regex
     target: trace

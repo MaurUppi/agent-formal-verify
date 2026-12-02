@@ -18,11 +18,13 @@ The graders check that the agent:
 
 `loaded-the-skill` shows whether the plugin's skill ran. It is not part of the score.
 
-Baseline ordering has two checks. A regex rejects successful `Edit` or `Write` calls on the model before its
-baseline record in the standard tool trace. A trace-focused LLM grader checks the first actual model change,
-including shell edits, path aliases and failed tool calls. The LLM check requires both the record and a later
-edit, and fails when the trace does not establish their order. The regex regression tests run without an agent
-session; they do not test the LLM judge's accuracy.
+Baseline ordering is one regex criterion over the full trace. It requires a successful record and a later
+successful model edit, and rejects a successful model edit before the first record. The prompt requires model
+and harness changes through `Edit` or `Write`; shell edits and moves are outside this criterion's observable
+contract. Paths must be relative to the repository or absolute under the run's reported working directory.
+The grader correlates tool-use IDs with successful results, accepts either field order, and gives no credit to
+an empty or read-only trace. It does not prove that an agent obeyed the editing contract or that printed checker
+output was not fabricated. Regression tests include long traces with the evidence in the middle.
 
 ## Run
 

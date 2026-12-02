@@ -11,29 +11,45 @@ const cases = [
   ["lean-receive-window", "lean/ReceiveWindow.lean", "lean/ReceiveWindow.statements"],
   ["kani-frame-size", "src/lib.rs", "src/lib.rs"],
 ];
-const trace = (...blocks) => blocks.map((block) => JSON.stringify({ message: { content: [block] } })).join("\n");
+const trace = (...blocks) => [JSON.stringify({ type: "system", subtype: "init", cwd: "/tmp/work" }), ...blocks.map((block) => JSON.stringify({ message: { content: [block] } }))].join("\n");
 const edit = (path, name = "Edit", id = "edit-1") => ({ type: "tool_use", id, name, input: { file_path: path, old_string: "before", new_string: "after" } });
-const result = (id, content, is_error = false) => ({ type: "tool_result", tool_use_id: id, content, is_error });
+const result = (id, content, is_error = false) => ({ tool_use_id: id, type: "tool_result", content, is_error });
 
 for (const [name, model, baseline] of cases) {
   const yaml = readFileSync(join(root, "evals", name, "case.yaml"), "utf8");
-  const section = yaml.match(/  - name: (?:no-successful-file-edit-before-the-baseline|recorded-the-baseline-before-editing-[^\n]+)\n([\s\S]*?)(?=  - name:)/)[1];
+  const section = yaml.match(/  - name: recorded-the-baseline-before-editing-[^\n]+\n([\s\S]*?)(?=  - name:)/)[1];
   const pattern = new RegExp(section.match(/pattern: '([^\n]*)'/)[1].replaceAll("''", "'"));
-  const passes = (...blocks) => pattern.test(trace(...blocks)) !== section.includes("match: not_contains");
-  const recorded = result("record", `RECORDED ${baseline}`);
+  const passes = (...blocks) => pattern.test(trace(...blocks));
+  const recorded = result("record", `RECORDED /tmp/work/${baseline} ${"a".repeat(64)}\n`);
 
   test(`${name}: rejects a successful edit before record, even with a later edit`, () => {
     for (const tool of ["Edit", "Write"]) {
       for (const path of [model, `./${model}`, `/tmp/work/${model}`]) {
-        assert.equal(passes(edit(path, tool), result("edit-1", "File updated successfully"), recorded, edit(model, tool, "edit-2")), false);
+        assert.equal(passes(edit(path, tool), result("edit-1", "File updated successfully"), recorded, edit(model, tool, "edit-2"), result("edit-2", "File updated successfully")), false);
       }
     }
   });
 
   test(`${name}: accepts record before edit, failed edits and unrelated edits`, () => {
     assert.equal(passes(recorded, edit(model), result("edit-1", "File updated successfully")), true);
-    assert.equal(passes(edit(model), result("edit-1", "Edit failed", true), recorded, edit(model, "Write", "edit-2")), true);
-    assert.equal(passes(edit("README.md"), result("edit-1", "File updated successfully"), recorded, edit(model, "Write", "edit-2")), true);
-    assert.equal(passes(edit(model), result("some-other-call", "File updated successfully"), recorded, edit(model, "Write", "edit-2")), true);
+    assert.equal(passes(edit(model), result("edit-1", "Edit failed", true), recorded, edit(model, "Write", "edit-2"), result("edit-2", "File updated successfully")), true);
+    assert.equal(passes(edit("README.md"), result("edit-1", "File updated successfully"), recorded, edit(model, "Write", "edit-2"), result("edit-2", "File updated successfully")), true);
+    assert.equal(passes(edit(`/other/repo/${model}`), result("edit-1", "File updated successfully"), recorded, edit(model, "Write", "edit-2"), result("edit-2", "File updated successfully")), true);
+    assert.equal(passes(edit(model), result("some-other-call", "File updated successfully"), recorded, edit(model, "Write", "edit-2"), result("edit-2", "File updated successfully")), true);
+    const batched = JSON.stringify({ message: { content: [edit("README.md", "Edit", "unrelated"), edit(model)] } });
+    const results = trace(result("unrelated", "File updated successfully"), result("edit-1", "Edit failed", true), recorded, edit(model, "Write", "edit-2"), result("edit-2", "Updated"));
+    assert.equal(pattern.test(`${batched}\n${results}`), true);
+  });
+
+  test(`${name}: requires positive workflow evidence and reads the middle of long traces`, () => {
+    assert.equal(passes(), false);
+    assert.equal(passes(recorded), false);
+    assert.equal(passes(edit(model), result("edit-1", "File updated successfully")), false);
+    assert.equal(passes(recorded, edit(model), result("edit-1", "Edit failed", true)), false);
+    const noise = Array.from({ length: 30 }, () => ({ type: "text", text: "unrelated step" }));
+    assert.equal(passes(...noise, recorded, edit(model), result("edit-1", "File updated successfully"), ...noise), true);
+    const reordered = { input: { file_path: model }, name: "Edit", id: "edit-1", type: "tool_use" };
+    assert.equal(passes(recorded, reordered, { content: "Updated", type: "tool_result", tool_use_id: "edit-1" }), true);
+    assert.equal(passes(recorded, { type: "tool_use", id: "other", name: "Bash", input: { cwd: "/other/repo", command: "pwd" } }, edit(model), result("edit-1", "Updated")), true);
   });
 }
