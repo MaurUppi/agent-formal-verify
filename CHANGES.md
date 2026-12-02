@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+A TLA+ matrix run, or a mutation run on a TLA+ model, that starts with `stderr` closed now reaches its verdicts, with Java TLC or everystate, and writes no elapsed-time lines. Before this change, Python set `sys.stderr` to `None` in such a process, so the first `[tlc]` or `[everystate]` elapsed-time report stopped the run with an `AttributeError`: a passing matrix run exited 1 and printed nothing after its `ENGINE` line.
+
 ## 0.4.18 - everystate as an optional TLA+ engine, Kani baselines that read methods and report added functions, and elapsed time for Lean mutants
 
 Kani baselines now include helper and method signatures. Changing a generator helper from `fn input() -> u16` to `fn input() -> u8` prints `CHANGED` even when its body stays `{ kani::any() }`. Older records show the added signature on the first comparison.
