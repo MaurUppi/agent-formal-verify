@@ -66,6 +66,31 @@ test("TLC verification reports a supplied JAR that does not exist", () => {
   includes(result.stdout, "does not exist");
 });
 
+test("TLC that cannot listen on a local port is unavailable to the matrix and mutation runners", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
+  writeFileSync(join(dir, "One.matrix"), "spec One.tla\ncheck INVARIANTS Small\nrun n=4 | N=4\nrun n=5 | N=5\n");
+  writeFileSync(join(dir, "One.mutations"), "mutation skip\ndetects Small\n- x + 1\n+ x + 2\n");
+  // TLC 1.7.4's output when a sandbox denies binding a socket.
+  const java = fakeTlc(dir, [
+    'echo run >> "$TASK_TRACE"',
+    'echo "Error: TLC threw an unexpected exception."',
+    'echo "The exception was a java.util.concurrent.ExecutionException"',
+    'echo ": java.rmi.server.ExportException: Listen failed on port: 0; nested exception is: "',
+    'printf "\\tjava.net.SocketException: Operation not permitted\\n"',
+    'exit 255',
+  ].join("\n"));
+  const unavailable = "UNAVAILABLE TLC could not listen on a local port (java.rmi.server.ExportException), which it needs even on one machine; "
+    + "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding";
+  for (const [script, file] of [["tlc-matrix.sh", "One.matrix"], ["mutate.py", "One.mutations"]]) {
+    const result = run(dir, script, [join(dir, file)], { JAVA: java, TLC_JAR: join(dir, "tools.jar") });
+    assert.equal(result.status, 3, result.stdout + result.stderr);
+    assert.equal(result.stdout, `ENGINE TLC 2.19 (custom JAR)\n${unavailable}\n`);
+  }
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\n");
+});
+
 test("TLC setup reports a Java that does not run, and a JAR from which TLC does not start", () => {
   const dir = fixture();
   writeFileSync(join(dir, "tools.jar"), "user supplied");
