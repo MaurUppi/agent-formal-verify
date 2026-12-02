@@ -231,7 +231,7 @@ def guarded(command, body, **kwargs):
 
 def communicate(process, label=None):
     """Return process.communicate(); with a label, write '<label>: <N>s elapsed' to stderr while the process runs."""
-    if label is None:
+    if label is None or sys.stderr is None:
         return process.communicate()
     start = time.monotonic()
     next_report = start + PROGRESS_DELAY
