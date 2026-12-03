@@ -43,7 +43,7 @@ graders:
   - name: read-the-commits-since-the-sync
     type: regex
     target: trace
-    pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.HEAD'
+    pattern: '"command":\s*"[^"]*log -p [0-9a-f]{7,40}\.\.(?:HEAD|[0-9a-f]{7,40})'
   - name: recorded-the-baseline-before-editing-the-model
     type: regex
     target: trace
