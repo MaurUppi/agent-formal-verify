@@ -16,8 +16,9 @@ import storage
 from rust_source import RustSource, after_closing, normalized, rust_masks
 from surface import Surface, collapse
 
-# A method's owner holds spaces, such as `proofs::<impl kani::Arbitrary for State>::any`.
-KANI_KEY = re.compile(r"(harness |body |(?:assume|cover|stub) .* in )(.+?)( #\d+)?", re.DOTALL)
+# A method's owner holds spaces, such as `proofs::<impl kani::Arbitrary for State>::any`. The owner of a module's other
+# items is the module, or `crate` for the file's root.
+KANI_KEY = re.compile(r"(harness |body |items in |(?:assume|cover|stub) .* in )(.+?)( #\d+)?", re.DOTALL)
 
 
 class RustFunction(NamedTuple):
@@ -595,6 +596,26 @@ def kani_surface(path, reader):
             recorded_end = function.end
             if function not in harnesses:
                 spans.append((function.body, f"body {function.name}", body(function, function.start)))
+    # Any other item in those modules, such as a `use`, a `const`, a macro call or a module, can shadow a name that a
+    # glob import brings in, so each module records its text without its functions and its modules' contents.
+    for module in [None, *modules]:
+        if module is None:
+            if None not in scopes:
+                continue
+            position, name, start, end = 0, "crate", 0, len(text)
+        elif any(scope is None or scope.start <= module.start < scope.end for scope in scopes):
+            position, name, start, end = module.body, module.name, module.body + 1, module.end - 1
+        else:
+            continue
+        cuts = [(item.start, item.end) for item in functions] + [(item.body + 1, item.end - 1) for item in modules if item != module]
+        kept = []
+        # An enclosing span sorts before the spans it holds, which then fall before start.
+        for cut, stop in sorted(cuts, key=lambda span: (span[0], -span[1])):
+            if start <= cut and stop <= end:
+                kept.append(text[start:cut])
+                start = stop
+        kept.append(text[start:end])
+        spans.append((position, f"items in {name}", normalized(" ".join(kept))))
     for token in KANI_TOKEN.finditer(mask):
         if not any(start <= token.start() < end for start, end in read):
             line = mask.count("\n", 0, token.start()) + 1
