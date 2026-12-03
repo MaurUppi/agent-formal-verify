@@ -66,7 +66,7 @@ test("TLC verification reports a supplied JAR that does not exist", () => {
   includes(result.stdout, "does not exist");
 });
 
-test("TLC that cannot listen on a local port is unavailable to the matrix and mutation runners", () => {
+test("TLC that cannot listen on a local port is unavailable to setup and to the matrix and mutation runners", () => {
   const dir = fixture();
   writeFileSync(join(dir, "tools.jar"), "user supplied");
   writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
@@ -89,7 +89,27 @@ test("TLC that cannot listen on a local port is unavailable to the matrix and mu
     assert.equal(result.status, 3, result.stdout + result.stderr);
     assert.equal(result.stdout, `ENGINE TLC 2.19 (custom JAR)\n${unavailable}\n`);
   }
-  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\n");
+  // Setup finds it with a one-state model, before the agent writes one, and removes that model.
+  const tmp = join(dir, "tmp");
+  const setup = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp });
+  assert.equal(setup.status, 3, setup.stdout + setup.stderr);
+  assert.equal(setup.stdout, `${unavailable}\n`);
+  assert.deepEqual(readdirSync(tmp), []);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\nrun\n");
+});
+
+test("TLC setup checks one model, warns of low space once and leaves nothing in TMPDIR", () => {
+  const dir = fixture();
+  const tmp = join(dir, "tmp");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const java = fakeTlc(dir, 'echo run >> "$TASK_TRACE"\necho "Model checking completed. No error has been found."');
+  const result = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp, FORMAL_MIN_FREE_GIB: "999999" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.startsWith(`READY TLC ${join(dir, "tools.jar")}\n`), result.stdout);
+  includes(result.stdout, "\nWARN low free space");
+  excludes(result.stderr, "WARN");
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\n");
+  assert.deepEqual(readdirSync(tmp), []);
 });
 
 test("TLC setup reports a Java that does not run, and a JAR from which TLC does not start", () => {
@@ -1269,12 +1289,14 @@ test("everystate readiness checks version floor without requiring Java or tla2to
 
   const ok = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
-    EVERYSTATE: fakeEverystate(dir, "exit 0", "0.4.6"),
+    EVERYSTATE: fakeEverystate(dir, 'echo run >> "$TASK_TRACE"', "0.4.6"),
     JAVA: join(dir, "no-such-java"),
     TLC_CACHE: join(dir, "empty-cache"),
   });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   includes(ok.stdout, `READY everystate 0.4.6 ${join(dir, "bin", "everystate")}`);
+  // everystate opens no port, so its setup checks no model.
+  assert.equal(existsSync(join(dir, "calls")), false);
 
   const newer = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
