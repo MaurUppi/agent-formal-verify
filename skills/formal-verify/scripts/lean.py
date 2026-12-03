@@ -205,15 +205,30 @@ def analysis_cache():
     return Path(home, ".cache/agent-formal-verify/lean-analysis")
 
 
+def toolchain_files(prefix):
+    """Return the path, size and mtime of the toolchain's lean, of each library in lib/lean and of each .olean in it.
+
+    The native build links Lean's libraries into the program, and the program reads the toolchain's .olean files. On
+    macOS, bin/lean is a launcher that a rebuild of Lean can leave as it was.
+    """
+    library = os.path.join(prefix, "lib", "lean")
+    files = [os.path.join(prefix, "bin", "lean")]
+    # os.walk takes less than half the time of Path.rglob over the 15,282 files in Lean 4.35.0's lib/lean.
+    for directory, _, names in os.walk(library):
+        files.extend(os.path.join(directory, name) for name in names
+                     if name.endswith(".olean") or directory == library and name.startswith("lib"))
+    return sorted((path, (status := os.stat(path)).st_size, status.st_mtime_ns) for path in files)
+
+
 def native_analysis(tools):
     """Return the native build of lean-analysis.lean for the toolchain of these tools, building it on first use.
 
-    A build is named for the analysis source, the build steps and the toolchain's lean, so a changed toolchain at the
-    same path gets its own build. Each build directory lands whole by a rename, so parallel checks may build at once.
+    A build is named for the analysis source, the build steps and the toolchain's files, so a toolchain changed or
+    rebuilt at the same path gets its own build. Each build directory lands whole by a rename, so parallel checks may
+    build at once.
     """
     text = ANALYSIS.read_bytes()
-    lean = tools["lean"].stat()
-    identity = repr((NATIVE_BUILD, str(tools["lean"]), lean.st_size, lean.st_mtime_ns)).encode("utf-8")
+    identity = repr((NATIVE_BUILD, toolchain_files(tools["lean"].parents[1]))).encode("utf-8")
     cache = analysis_cache()
     build = cache / f"lean-analysis-{hashlib.sha256(identity + text).hexdigest()[:16]}"
     program = build / "lean-analysis"

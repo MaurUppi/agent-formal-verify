@@ -336,6 +336,11 @@ def may_omit_generator_types(entry):
     return not entry.get("generator_types") and any(key.startswith("assume ") for key in entry["surface"])
 
 
+def predates_items(surface):
+    # Record gives each harness's module an items in <module>, so only an older record holds a harness without one.
+    return any(name.startswith("harness ") for name in surface) and not any(name.startswith("items in ") for name in surface)
+
+
 def compact_kani_record(surface, current):
     """Earlier records kept spaces between punctuation even where Rust reads two separate operators."""
     compact = {}
@@ -425,6 +430,9 @@ class KaniKind:
             lines.insert(0, "  previous baseline did not record the functions beside its harnesses; review each of them against the original revision and record this file again")
         if not entry.get("method_bodies") and any(name.startswith("body ") and "<" in name for name in surface):
             lines.insert(0, "  previous baseline did not record the methods beside its harnesses; review each of them against the original revision and record this file again")
+        if predates_items(entry["surface"]):
+            lines[:0] = [f"  previous baseline did not record {name}; review its uses, consts and macro calls against the original revision and record this file again"
+                         for name in surface if name.startswith("items in ")]
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
@@ -454,6 +462,9 @@ class KaniKind:
             surface = renamed(surface, *module)
             compiled = compiled and list(renamed(dict.fromkeys(compiled), *module))
         surface = joined(surface, new, existing)
+        # The other part's items would hide that one part never recorded its own, so the merge keeps none.
+        if any(predates_items(part["surface"]) for part in (entry, existing) if part is not None):
+            surface = {name: value for name, value in surface.items() if not name.startswith("items in ")}
         partial = compiled is None or entry.get("partial", False)
         if existing is not None:
             # The merged list keeps the harnesses of each entry checked against Kani at record, and is partial when
