@@ -1144,6 +1144,14 @@ mod proofs {
   assertChanged(recordedThenEdited(setup, "rust", add), "rust", "added body proofs::self_test");
 });
 
+test("a harness at the root records each module's other items apart, even when a function opens the module", () => {
+  const files = models();
+  writeFileSync(files.rust, "#[kani::proof]\nfn root() {}\nmod m {\n    fn first() {}\n    use super::*;\n}\n");
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  const { surface } = JSON.parse(readFileSync(files.record, "utf8")).models[files.rust];
+  assert.deepEqual([surface["items in crate"], surface["items in m"]], ["mod m{}", "use super::*;"]);
+});
+
 test("a record without the other items beside its harnesses compares as before", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
@@ -1523,6 +1531,22 @@ test("a move into a recorded production file compares both harness modules", () 
   assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`, ...movedItems, "SUMMARY 0 unchanged, 1 changed"]);
   edit(files.rust, "kani::assume(true);", "");
   assertChanged(compared(files), "rust", "removed assume true in existing::third");
+});
+
+test("a move into a recorded mod proofs joins the module's other items after the ones recorded there", () => {
+  const files = models();
+  const old = join(files.dir, "verify/lib.rs");
+  mkdirSync(join(files.dir, "verify"));
+  writeFileSync(old, `use prod::*;\n${harnessBody}\n`);
+  const third = "    #[kani::proof] #[kani::unwind(2)] fn third() { kani::assume(true); kani::cover!(true); }\n";
+  writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n    use super::*;\n${third}}\n`);
+  assert.equal(baseline(files.dir, "record", files.record, old, files.rust).status, 0);
+  writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n    use crate as prod;\n    use super::*;\n${third}    use prod::*;\n${harnessBody}\n}\n`);
+  rmSync(old);
+  const move = baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs");
+  assert.equal(move.status, 0, move.stdout);
+  assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`, "  changed items in proofs", "    old: use super::*;use prod::*;",
+    "    new: use crate as prod;use super::*;use prod::*;", "SUMMARY 0 unchanged, 1 changed"]);
 });
 
 test("a move of an unrecorded file or into another kind of model is a usage error", () => {

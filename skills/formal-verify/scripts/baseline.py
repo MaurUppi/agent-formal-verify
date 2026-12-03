@@ -485,13 +485,15 @@ def model_entry(kind, surface):
 
 def joined(surface, new, existing):
     """Add the items that the entry existing records for the file new, which must not repeat an item of surface, apart
-    from the other items of a Kani module that both record with the same text."""
+    from the other items of a Kani module, whose different texts are joined with existing's first."""
     if existing is None:
         return surface
-    if overlap := {name for name in surface.keys() & existing["surface"].keys()
-                   if not name.startswith("items in ") or surface[name] != existing["surface"][name]}:
+    recorded = existing["surface"]
+    shared = surface.keys() & recorded.keys()
+    if overlap := {name for name in shared if not name.startswith("items in ")}:
         raise ValueError(f"{new} already records {', '.join(sorted(overlap))}")
-    return {**existing["surface"], **surface}
+    texts = {name: surface[name] if surface[name] == recorded[name] else normalized(f"{recorded[name]} {surface[name]}") for name in shared}
+    return {**recorded, **surface, **texts}
 
 
 def read_record(path, kinds):
