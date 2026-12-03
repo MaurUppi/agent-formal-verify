@@ -57,7 +57,7 @@ ANALYSIS = HERE / "lean-analysis.lean"
 # The pin's own compiler builds lean-analysis.lean into a program, as Lake builds an executable that supports the
 # interpreter: -rdynamic lets the interpreter find the native code of the modules that the analysis imports.
 NATIVE_BUILD = (
-    ("{lean}", "--root={work}", "-c", "{work}/LeanAnalysis.c", "{work}/LeanAnalysis.lean"),
+    ("{lean}", "--root={source_dir}", "-c", "{work}/LeanAnalysis.c", "{source}"),
     ("{leanc}", "-c", "-o", "{work}/LeanAnalysis.o", "{work}/LeanAnalysis.c", "-O3", "-DNDEBUG"),
     ("{leanc}", "-o", "{work}/lean-analysis", "{work}/LeanAnalysis.o", "-rdynamic"),
 )
@@ -290,14 +290,15 @@ def native_analysis(tools):
         work = Path(tempfile.mkdtemp(prefix="lean-analysis-build.", dir=cache))
         try:
             (work / CACHE_MARKER).touch()
-            (work / "LeanAnalysis.lean").write_bytes(text)
-            names = tools | {"work": work}
+            names = tools | {"work": work, "source_dir": ANALYSIS.parent, "source": ANALYSIS}
             for template in NATIVE_BUILD:
                 command = [part.format(**names) for part in template]
                 done = processes.run_captured(command, label="[lean] analysis build", encoding="utf-8", errors="replace")
                 if done.returncode:
                     log = lines(done.stdout + done.stderr)[-20:]
                     raise BuildError("\n".join([f"native build step {' '.join(command)} exited {done.returncode}", *log]))
+            (work / "LeanAnalysis.c").unlink()
+            (work / "LeanAnalysis.o").unlink()
             try:
                 os.rename(work, build)
             except OSError:
@@ -328,6 +329,11 @@ def project_files(project):
         if top == project and ".lake" in directories:
             directories.remove(".lake")
         for name in directories + names:
+            # Old caches can remain in the project even after LEAN_ANALYSIS_CACHE moves. Ignore only the
+            # exact helper those builds copied; a changed file or a neighboring model is still a Lake target.
+            if (name == "LeanAnalysis.lean" and CACHE_BUILD_NAME.fullmatch(os.path.basename(top))
+                    and legacy_analysis_copy(Path(top, name))):
+                continue
             if name.endswith(".lean") and (top != project or name != "lakefile.lean"):
                 sources.add(os.path.join(top, name))
             elif name.endswith(".statements"):

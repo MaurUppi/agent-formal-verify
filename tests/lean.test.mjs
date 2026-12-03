@@ -132,7 +132,7 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
     '[ "$7" = printenv ] && { echo "info: [root]: lakefile.lean and lakefile.toml are both present; using lakefile.lean" >&2; echo "$LEAN_PATH"; exit 0; }',
     'if [[ "$8" == */lean-replay.lean ]]; then echo replay >> "$TASK_TRACE"; sed "s/^/replaying /" "$AFV_REPLAY_MODULES"; [ -z "$TASK_REPLAY" ] || { echo "$TASK_REPLAY"; exit 1; }; exit 0; fi',
     // A native build of the analysis runs in lake env as a program of its own.
-    'if [[ "$7" == */lean-analysis-* ]]; then exec "${@:7}"; fi',
+    'if [[ "$6" == env && "$7" == */lean-analysis-* ]]; then exec "${@:7}"; fi',
     'if [[ "$9" == */lean-analysis.lean && "${10}" == audit ]]; then echo audit >> "$TASK_TRACE"; sed "s/^/module /" "${@: -1}"; printf "%s\\n" "$TASK_AUDIT"; exit 0; fi',
     'shift 6; printf "%s\\n" "$@" > "$TASK_BUILT"',
     `[ ${status} -ne 0 ] || for target; do target=\${target#"$TASK_PROJECT/"}; echo "$TASK_PROJECT/.lake/build/lib/lean/\${target%.lean:olean}.olean"; done`,
@@ -315,6 +315,30 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
   includes(failed.stderr, " exited 1\nleanc: cannot link\n");
   assert.deepEqual(readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter((line) => line === "native" || line === "audit"), ["audit"]);
   assert.deepEqual(readdirSync(cache), []);
+});
+
+test("a project-local analysis cache leaves the whole project's Lake targets unchanged", () => {
+  const { dir, project, check } = leanFixture("lake-search.log");
+  const cache = join(project, ".cache");
+  const extra = { TASK_PREFIX: nativeToolchain(dir), LEAN_ANALYSIS_CACHE: cache };
+  const targets = () => readFileSync(join(dir, "built"), "utf8").trimEnd().split("\n");
+  const expected = targets();
+  for (let pass = 0; pass < 2; pass++) {
+    const result = check(undefined, undefined, extra);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(targets(), expected);
+  }
+  const [build] = readdirSync(cache);
+  assert.deepEqual(readdirSync(join(cache, build)).sort(), [".agent-formal-verify-analysis", "lean-analysis"]);
+
+  // Even a cache-shaped directory can contain a real model with the old helper's name.
+  const lookalike = join(cache, "lean-analysis-0123456789abcdef");
+  mkdirSync(lookalike);
+  const model = join(lookalike, "LeanAnalysis.lean");
+  writeFileSync(model, "theorem genuine_model : True := trivial\n");
+  const checked = check(undefined, undefined, extra);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.deepEqual(targets(), [...expected, model + ":olean"].sort());
 });
 
 test("the Lean checker rebuilds the analysis when the toolchain's libraries or .olean files change and its lean does not", () => {
