@@ -128,3 +128,36 @@ for detector in Within reach:Within; do
   rejected python3 "$scripts/mutate.py" "$work/Scope.mutations" > "$work/original.out"
   grep -q "unmutated.*$detector" "$work/original.out"
 done
+
+# The engine honours a symmetry line: three interchangeable processes give 8 states, or 4 under symmetry,
+# and the reach check and the mutation keep their verdicts under it.
+cat > "$work/Tokens.tla" <<'MODEL'
+---- MODULE Tokens ----
+EXTENDS Naturals, FiniteSets, TLC
+CONSTANT Procs
+VARIABLES done, count
+vars == <<done, count>>
+Init == done = {} /\ count = 0
+Finish(p) == p \notin done /\ done' = done \cup {p} /\ count' = count + 1
+Next == (\E p \in Procs : Finish(p)) \/ (done = Procs /\ UNCHANGED vars)
+Spec == Init /\ [][Next]_vars
+Counted == count = Cardinality(done)
+AllDone == done = Procs
+Perms == Permutations(Procs)
+====
+MODEL
+cat > "$work/Tokens.mutations" <<'MUTATIONS'
+mutation count a finish twice
+detects Counted
+- count' = count + 1
++ count' = count + 2
+MUTATIONS
+for symmetry in "" "symmetry Perms"; do
+  states=$([ -n "$symmetry" ] && echo 4 || echo 8)
+  printf 'spec Tokens.tla\n%s\ncheck INVARIANT Counted\nreach AllDone | three\nrun three | Procs={p1,p2,p3}\n' "$symmetry" > "$work/Tokens.matrix"
+  bash "$scripts/tlc-matrix.sh" "$work/Tokens.matrix" | tee "$work/tokens.out"
+  grep -q "^PASS Tokens three $states distinct states found$" "$work/tokens.out"
+  grep -q "^PASS Tokens reach AllDone three: shortest trace 4 states (3 transitions)$" "$work/tokens.out"
+  python3 "$scripts/mutate.py" "$work/Tokens.mutations" | tee "$work/tokens.out"
+  grep -q "^DETECTED count a finish twice: Counted fails in run 'three' (Invariant Counted is violated)$" "$work/tokens.out"
+done

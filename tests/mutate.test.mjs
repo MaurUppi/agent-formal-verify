@@ -133,6 +133,35 @@ test("TLA mutation plans keep check order and reset checks at repeated spec sect
   }
 });
 
+test("a TLA+ mutation runs with its section's symmetry, and a property mutation with a section's refused symmetry stops before TLC", () => {
+  const { dir, result } = tlaMutations([], [
+    "mutation skip", "detects Small", "- x + 1", "+ x + 2 \\* BUG",
+    "mutation stall", "detects Ends", "- x + 1", "+ x \\* BUG",
+  ], undefined, undefined, [
+    "spec One.tla", "symmetry Perms", "check INVARIANTS Small", "run n=4 | N=4",
+    "spec One.tla", "check PROPERTIES Ends", "run n=5 | N=5",
+  ]);
+  assert.equal(result.status, 0, result.stdout);
+  includes(result.stdout, "SUMMARY 2 of 2 mutations detected");
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"),
+    "SPECIFICATION Spec\nSYMMETRY Perms\nINVARIANTS Small\nSPECIFICATION Spec\nCHECK_DEADLOCK FALSE\nPROPERTIES Ends\n".repeat(2));
+  const refused = tlaMutations(["symmetry Perms", "check PROPERTIES Ends"], ["mutation stall", "detects Ends", "- x + 1", "+ x \\* BUG"]);
+  assert.equal(refused.result.status, 1, refused.result.stdout);
+  includes(refused.result.stdout, "FAIL ");
+  includes(refused.result.stdout, "symmetry Perms in the One.tla section, which checks PROPERTIES Ends: TLC can miss a liveness violation under symmetry");
+  excludes(refused.result.stdout, "ENGINE");
+  assert.equal(existsSync(join(refused.dir, "calls")), false);
+});
+
+test("a TLA+ reach mutation runs with its section's symmetry", () => {
+  const result = reachMutation([
+    'grep -q "^SYMMETRY Perms$" "$(dirname "$last")/MC.cfg" || { echo "Error: no symmetry"; exit 1; }',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"), "spec One.tla\nsymmetry Perms\nreach Full | n=4\nrun n=4 | N=4\n");
+  assert.equal(result.status, 0, result.stdout);
+  includes(result.stdout, "DETECTED never full: reach:Full fails in run 'n=4' (the model never reaches this state)");
+});
+
 test("a mutation filter cannot move a target check onto an earlier run", () => {
   const { dir, result } = tlaMutations([], ["mutation skip", "detects Small", "only early", "- x + 1", "+ x \\* BUG"], undefined, undefined,
     ["spec One.tla", "run early | N=4", "check INVARIANT Small", "run later | N=5"]);

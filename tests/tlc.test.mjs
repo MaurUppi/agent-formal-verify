@@ -812,6 +812,63 @@ test("the matrix runner rejects empty or unsupported checks", () => {
   }
 });
 
+// Record each launch's SYMMETRY line, or none, and its check lines, then answer as reachJava does.
+const symmetryJava = [
+  'for last; do :; done',
+  'cfg="$(dirname "$last")/MC.cfg"',
+  '{ grep "^SYMMETRY" "$cfg" || echo none; grep -E "^(INVARIANT|PROPERT)" "$cfg"; echo END; } >> "$TASK_TRACE"',
+  reachJava,
+].join("\n");
+
+test("a symmetry line adds SYMMETRY to each run and reach check of its section, wherever it stands", () => {
+  const { dir, matrix } = reachFixture([
+    "spec a/One.tla", "run first | N=1", "reach Full | first", "symmetry Perms", "check INVARIANTS Small", "run second | N=2",
+    "spec b/Two.tla", "run third | N=3",
+  ], symmetryJava);
+  const result = matrix();
+  assert.equal(result.status, 0, result.stdout);
+  const calls = readFileSync(join(dir, "calls"), "utf8").split("END\n");
+  assert.deepEqual(calls.slice(0, 2), ["SYMMETRY Perms\n", "SYMMETRY Perms\nINVARIANTS Small\n"]);
+  assert.match(calls[2], /^SYMMETRY Perms\nINVARIANT Reach[a-f0-9]+Negated\n$/);
+  assert.deepEqual(calls.slice(3), ["none\n", ""]);
+});
+
+test("a section that checks a property refuses symmetry in either line order and runs without it", () => {
+  for (const lines of [
+    ["spec a/One.tla", "symmetry Perms", "check INVARIANTS Small", "check PROPERTIES Ends Live", "run n=1 | N=1"],
+    ["spec a/One.tla", "check INVARIANTS Small", "check PROPERTY Ends", "check PROPERTY Live", "run n=1 | N=1", "symmetry Perms"],
+  ]) {
+    const { dir, matrix } = matrixFixture(lines, symmetryJava);
+    const result = matrix();
+    assert.equal(result.status, 1, result.stdout);
+    const liveness = lines.filter(line => line.startsWith("check PROPERT")).map(line => line.slice(6)).join("; ");
+    assert.ok(result.stdout.startsWith(`ENGINE TLC 2.19 (custom JAR)\nFAIL symmetry Perms in the a/One.tla section, which checks ${liveness}: `
+      + "TLC can miss a liveness violation under symmetry, so the section runs without it; check the properties in a section without symmetry\n"
+      + "PASS One n=1"), result.stdout);
+    excludes(readFileSync(join(dir, "calls"), "utf8"), "SYMMETRY");
+    const record = join(dir, "baseline.json");
+    const baseline = run(dir, "baseline.py", ["record", record, join(dir, "checks.matrix")]);
+    assert.equal(baseline.status, 1, baseline.stdout);
+    includes(baseline.stdout, "FAIL symmetry Perms in the a/One.tla section");
+    assert.equal(existsSync(record), false);
+  }
+});
+
+test("the matrix runner fails a malformed, misplaced or repeated symmetry line and applies none", () => {
+  for (const [lines, diagnostic] of [
+    [["symmetry Perms", "spec a/One.tla"], "FAIL symmetry 'Perms' before any spec line\n"],
+    [["spec a/One.tla", "symmetry"], "FAIL malformed symmetry '': expected symmetry <Operator>\n"],
+    [["spec a/One.tla", "symmetry Perms", "symmetry Other"],
+      "FAIL symmetry lines Perms, Other in one a/One.tla section, which runs without symmetry; give it one symmetry line\n"],
+  ]) {
+    const { dir, matrix } = matrixFixture([...lines, "run n=1 | N=1"], symmetryJava);
+    const result = matrix();
+    assert.equal(result.status, 1, result.stdout);
+    includes(result.stdout, diagnostic);
+    assert.equal(readFileSync(join(dir, "calls"), "utf8"), "none\nEND\n");
+  }
+});
+
 // The fake engine records each run and passes it, so a line that reaches the cfg unchecked exits 0.
 const recordingPass = 'echo started >> "$TASK_TRACE"; echo "Model checking completed. No error has been found."; echo "4 distinct states found"';
 
@@ -832,6 +889,10 @@ const cfgInjections = [
   ["check INVARIANTS WF_vars", "check name 'WF_vars' is not a TLA+ identifier"],
   ["reach PROPERTIES | n=1", "reach operator 'PROPERTIES' is a cfg keyword"],
   ["reach Full() | n=1", "reach operator 'Full()' is not a TLA+ identifier"],
+  ["symmetry PROPERTIES", "symmetry operator 'PROPERTIES' is a cfg keyword"],
+  ["symmetry LET", "symmetry operator 'LET' is a TLA+ reserved word"],
+  ["symmetry Perms()", "symmetry operator 'Perms()' is not a TLA+ identifier"],
+  ["symmetry Perms PROPERTIES Live", "symmetry operator 'Perms PROPERTIES Live' is not a TLA+ identifier"],
   ["run bad | N=1 FailAt={}PROPERTIES(**)Bogus", "constant 'FailAt={}PROPERTIES(**)Bogus' in run 'bad' holds the cfg keyword PROPERTIES"],
   ['run bad | N=1 Tag="INVARIANT"', `constant 'Tag="INVARIANT"' in run 'bad' holds the cfg keyword INVARIANT`],
   ["run bad | N=1 FailAt={}\\*", "constant 'FailAt={}\\*' in run 'bad' holds the comment opener \\*"],
