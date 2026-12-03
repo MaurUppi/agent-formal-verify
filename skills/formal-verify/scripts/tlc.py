@@ -12,6 +12,10 @@ Matrix file, one directive per line (# starts a comment):
                               TLC checks the formula it names Spec
   check <cfg line>            an INVARIANTS or PROPERTIES line, kept until the next spec
   reach <Operator> | <label-substring>   a witness in the first matching run
+  symmetry <Operator>         at most one per spec section: adds SYMMETRY <Operator> to the
+                              cfg of each run and reach check of the section, wherever the
+                              line stands in it; refused, with no symmetry applied, in a
+                              section that checks a PROPERTY or PROPERTIES
   run <label> | <Name=Value ...>   one TLC run with those CONSTANTS
 
 A malformed directive prints a FAIL line and the runner goes on to the next.
@@ -62,6 +66,7 @@ import tlc_trace
 
 CHECK_KINDS = ("INVARIANT", "INVARIANTS", "PROPERTY", "PROPERTIES")
 REACH = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]*)\s*\|\s*(.*\S)\s*")
+OPERATOR = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*")
 
 
 def read_raw(path):
@@ -86,6 +91,11 @@ class Check:
 class Reach:
     operator: str
     match: str
+
+
+@dataclass(frozen=True)
+class Symmetry:
+    operator: str
 
 
 @dataclass(frozen=True)
@@ -141,6 +151,13 @@ def _directives(lines):
                 yield Malformed(f"malformed reach '{rest}': expected reach <Operator> | <label-substring>")
             else:
                 yield Reach(match[1], match[2])
+        elif keyword == "symmetry":
+            if not seen_spec:
+                yield Malformed(f"symmetry '{rest}' before any spec line")
+            elif not OPERATOR.fullmatch(rest):
+                yield Malformed(f"malformed symmetry '{rest}': expected symmetry <Operator>")
+            else:
+                yield Symmetry(rest)
         elif keyword == "run":
             label, bar, constants = rest.partition("|")
             if not bar:
@@ -439,6 +456,7 @@ class Task:
     checks: tuple = ()
     reach: Reach | None = None
     check_deadlock: bool = True
+    symmetry: str = ""
 
 
 class _Section:
@@ -449,7 +467,7 @@ class _Section:
         self.properties = set()
         self.reaches = set()
         self.tasks = []
-        checks, reaches, runs = [], [], []
+        checks, reaches, runs, symmetries = [], [], [], []
         for directive in directives:
             if isinstance(directive, Check):
                 checks.append(directive)
@@ -457,6 +475,8 @@ class _Section:
             elif isinstance(directive, Reach):
                 reaches.append(directive)
                 self.reaches.add(f"reach:{directive.operator}")
+            elif isinstance(directive, Symmetry):
+                symmetries.append(directive.operator)
             elif isinstance(directive, Run):
                 runs.append(directive)
                 self.tasks.append(Task(spec, directive, tuple(checks)))
@@ -468,6 +488,19 @@ class _Section:
                 self.tasks.append(Result(Outcome.NO_RUN, Path(spec).name.removesuffix(".tla"), operator=reach.operator, detail=reach.match))
             else:
                 self.tasks.append(Task(spec, run, reach=reach))
+        if not symmetries:
+            return
+        # TLC can miss a liveness violation under symmetry, so a refused section runs without it.
+        liveness = [check.line for check in checks if check.kind.startswith("PROPERT")]
+        if len(symmetries) > 1:
+            refusal = f"symmetry lines {', '.join(symmetries)} in one {spec} section, which runs without symmetry; give it one symmetry line"
+        elif liveness:
+            refusal = (f"symmetry {symmetries[0]} in the {spec} section, which checks {'; '.join(liveness)}: TLC can miss "
+                       "a liveness violation under symmetry, so the section runs without it; check the properties in a section without symmetry")
+        else:
+            self.tasks = [replace(task, symmetry=symmetries[0]) if isinstance(task, Task) else task for task in self.tasks]
+            return
+        self.tasks.insert(0, Result(Outcome.MALFORMED, detail=refusal))
 
 
 class MatrixPlan:
@@ -534,7 +567,7 @@ class MutationPlan:
                                for check in task.checks if detector in check.names)
                 if checks:
                     yield Task(self._spec.name, task.run, checks,
-                               check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks))
+                               check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks), symmetry=task.symmetry)
 
     def selected(self, detector, only):
         """Return the tasks that check a mutation naming detector and only; raise ValueError when none can."""
@@ -642,6 +675,8 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
                 dest.write_bytes(module.read_bytes())
         constants = "".join(f"  {name} = {value}\n" for name, value in run.bindings)
         config = f"CONSTANTS\n{constants}SPECIFICATION Spec\n"
+        if task.symmetry:
+            config += f"SYMMETRY {task.symmetry}\n"
         if not task.check_deadlock:
             config += "CHECK_DEADLOCK FALSE\n"
         engine_name = getattr(checker, "name", "TLC")
