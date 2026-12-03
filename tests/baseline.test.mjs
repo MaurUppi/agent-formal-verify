@@ -193,6 +193,28 @@ test("an unedited matrix that repeats a spec section compares unchanged", () => 
   assertUnchanged(recordedThenEdited(setup, "matrix", () => {}), "matrix");
 });
 
+test("adding, removing or changing a TLA+ symmetry line, or editing its operator, is changed", () => {
+  const symmetric = (line) => [
+    "spec BoundedQueue.tla", ...line, "check INVARIANTS TypeOK InWindow", "reach WindowFull | window=1", "run window=1 items=3 | Window=1 Items=3",
+    "spec BoundedQueue.tla", "check PROPERTIES AllConsumed", "run window=1 items=3 | Window=1 Items=3", "",
+  ].join("\n");
+  const setup = (line) => ({ matrix, spec }) => {
+    writeFileSync(matrix, symmetric(line));
+    edit(spec, "\n====", "\nPerms == {}\nOther == {}\n====");
+  };
+  const runItem = "[run BoundedQueue.tla window=1 items=3]";
+  const reachItem = "[reach BoundedQueue.tla WindowFull | window=1]";
+  const added = recordedThenEdited(setup([]), "matrix", ({ matrix }) => writeFileSync(matrix, symmetric(["symmetry Perms"])));
+  assertChanged(added, "matrix", `added symmetry BoundedQueue.tla Perms | ${runItem}`, `added symmetry BoundedQueue.tla Perms | ${reachItem}`);
+  const removed = recordedThenEdited(setup(["symmetry Perms"]), "matrix", ({ matrix }) => writeFileSync(matrix, symmetric([])));
+  assertChanged(removed, "matrix", `removed symmetry BoundedQueue.tla Perms | ${runItem}`, `removed symmetry BoundedQueue.tla Perms | ${reachItem}`);
+  const changed = recordedThenEdited(setup(["symmetry Perms"]), "matrix", ({ matrix }) => writeFileSync(matrix, symmetric(["symmetry Other"])));
+  assertChanged(changed, "matrix", `removed symmetry BoundedQueue.tla Perms | ${runItem}`, `added symmetry BoundedQueue.tla Other | ${runItem}`);
+  const edited = recordedThenEdited(setup(["symmetry Perms"]), "matrix", tla("Perms == {}", "Perms == {{}}"));
+  assertChanged(edited, "matrix", "changed definition BoundedQueue.tla Perms");
+  assertUnchanged(recordedThenEdited(setup(["symmetry Perms"]), "matrix", () => {}), "matrix");
+});
+
 test("a TLA+ Spec that loses fairness is changed", () => {
   assertChanged(recordedThenEdited(null, "matrix", tla(" /\\ WF_vars(Consume)", "")), "matrix", "changed definition BoundedQueue.tla Spec");
 });
