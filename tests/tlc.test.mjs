@@ -1204,12 +1204,14 @@ test("everystate readiness checks version floor without requiring Java or tla2to
 
   const ok = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
-    EVERYSTATE: fakeEverystate(dir, "exit 0", "0.4.6"),
+    EVERYSTATE: fakeEverystate(dir, 'echo run >> "$TASK_TRACE"', "0.4.6"),
     JAVA: join(dir, "no-such-java"),
     TLC_CACHE: join(dir, "empty-cache"),
   });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   includes(ok.stdout, `READY everystate 0.4.6 ${join(dir, "bin", "everystate")}`);
+  // everystate opens no port, so its setup checks no model.
+  assert.equal(existsSync(join(dir, "calls")), false);
 
   const newer = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
