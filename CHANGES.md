@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.21 - TLA+ matrix symmetry and cfg checks, a TLC check in setup, natively built Lean analysis, and Kani baselines that read the items beside a harness
 
 The matrix runner and `mutate.py` now reject, before any run, a matrix line that could change the generated cfg beyond itself. That is a name on a `check` line, or a constant's name, that is not a TLA+ identifier or that is a cfg keyword of TLC or everystate, such as `TYPE` or `TYPE_CONSTRAINT`, or a TLA+ reserved word, and a `reach` operator that is not a TLA+ identifier or is a reserved word. It is also a constant's value that holds a comment opener, a string that it does not close, or a cfg keyword outside a string that is not the whole value or a whole set element, such as `{}PROPERTIES`. Each such line prints `FAIL <matrix>:<line>:` with the problem, and both runners exit 2. `baseline.py record` fails on the same lines. Before this change, the check line `check INVARIANTS InWindow PROPERTIES Bogus`, the constant `FailAt={}PROPERTIES(**)Bogus` or a constant named `PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt` added a `PROPERTIES Bogus` statement to the cfg, and a value with an unclosed string made TLC stop with an unexpected exception.
 
