@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { assertProcessStopped, command, disconnectProgress, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
@@ -730,7 +730,7 @@ test("an exhaustive reach search without a witness fails", () => {
 });
 
 test("reach parsing rejects missing spec, operator, separator, or label", () => {
-  for (const directive of ["reach Full | n=1", "spec a/One.tla\nreach Full", "spec a/One.tla\nreach Full |", "spec a/One.tla\nreach | n=1", "spec a/One.tla\nreach Full() | n=1"]) {
+  for (const directive of ["reach Full | n=1", "spec a/One.tla\nreach Full", "spec a/One.tla\nreach Full |", "spec a/One.tla\nreach | n=1"]) {
     const { matrix } = reachFixture([directive, "spec a/One.tla", "run n=1 | N=1"]);
     assert.equal(matrix().status, 1, directive);
   }
@@ -810,6 +810,91 @@ test("the matrix runner rejects empty or unsupported checks", () => {
     assert.equal(result.status, 1);
     includes(result.stdout, "malformed check");
   }
+});
+
+// The fake engine records each run and passes it, so a line that reaches the cfg unchecked exits 0.
+const recordingPass = 'echo started >> "$TASK_TRACE"; echo "Model checking completed. No error has been found."; echo "4 distinct states found"';
+
+function engineEnv(dir, engineName) {
+  return engineName === "everystate"
+    ? { TLC_ENGINE: "everystate", EVERYSTATE: fakeEverystate(dir, recordingPass), JAVA: join(dir, "no-such-java") }
+    : { JAVA: fakeTlc(dir, recordingPass), TLC_JAR: join(dir, "tools.jar") };
+}
+
+// Each line can add a statement to the cfg that TLC or everystate reads, or hide the statements after it.
+const cfgInjections = [
+  ["check INVARIANTS Small PROPERTIES Bogus", "check name 'PROPERTIES' is a cfg keyword"],
+  ["check INVARIANTS TYPE", "check name 'TYPE' is a cfg keyword"],
+  ["check PROPERTIES TYPE_CONSTRAINT", "check name 'TYPE_CONSTRAINT' is a cfg keyword"],
+  ["check INVARIANTS _POSSIBLE", "check name '_POSSIBLE' is a cfg keyword"],
+  ["check INVARIANTS ENABLED", "check name 'ENABLED' is a TLA+ reserved word"],
+  ["check INVARIANTS Small(**)", "check name 'Small(**)' is not a TLA+ identifier"],
+  ["check INVARIANTS WF_vars", "check name 'WF_vars' is not a TLA+ identifier"],
+  ["reach PROPERTIES | n=1", "reach operator 'PROPERTIES' is a cfg keyword"],
+  ["reach Full() | n=1", "reach operator 'Full()' is not a TLA+ identifier"],
+  ["run bad | N=1 FailAt={}PROPERTIES(**)Bogus", "constant 'FailAt={}PROPERTIES(**)Bogus' in run 'bad' holds the cfg keyword PROPERTIES"],
+  ['run bad | N=1 Tag="INVARIANT"', `constant 'Tag="INVARIANT"' in run 'bad' holds the cfg keyword INVARIANT`],
+  ["run bad | N=1 FailAt={}\\*", "constant 'FailAt={}\\*' in run 'bad' holds the comment opener \\*"],
+  ["run bad | N=1 FailAt=(*", "constant 'FailAt=(*' in run 'bad' holds the comment opener (*"],
+  ['run bad | N=1 Tag="a', `constant 'Tag="a' in run 'bad' opens a string that it does not close`],
+  ['run bad | N=1 Tag="#1"', `constant 'Tag="' in run 'bad' opens a string that it does not close`],
+  ["run bad | N=1 PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt={}",
+    "constant name 'PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt' in run 'bad' is not a TLA+ identifier"],
+  ["run bad | PROPERTIES=1", "constant name 'PROPERTIES' in run 'bad' is a cfg keyword"],
+];
+
+test("the matrix runner exits 2 before any run on a name or constant that could change the cfg, with either engine", () => {
+  for (const [line, problem] of cfgInjections) {
+    const { dir } = matrixFixture(["spec a/One.tla", line, "run n=1 | N=1"]);
+    const matrix = join(dir, "checks.matrix");
+    for (const engineName of ["tlc", "everystate"]) {
+      const result = run(dir, "tlc-matrix.sh", [matrix], engineEnv(dir, engineName));
+      assert.equal(result.status, 2, `${engineName}: ${line}\n${result.stdout}${result.stderr}`);
+      assert.equal(result.stdout, `FAIL ${matrix}:2: ${problem}\n`);
+      assert.equal(existsSync(join(dir, "calls")), false, `${engineName}: ${line}`);
+    }
+  }
+});
+
+test("mutate.py exits 2 and baseline.py fails on the issue's check line and run constant before TLC runs", () => {
+  const dir = realpathSync(fixture());
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
+  writeFileSync(join(dir, "One.matrix"), "spec One.tla\ncheck INVARIANTS Small PROPERTIES Bogus\nrun n=1 | N=1 FailAt={}PROPERTIES(**)Bogus\n");
+  writeFileSync(join(dir, "One.mutations"), "mutation skip\ndetects Small\n- x + 1\n+ x + 2\n");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const matrix = join(dir, "One.matrix");
+  const problems = [
+    `${matrix}:2: check name 'PROPERTIES' is a cfg keyword`,
+    `${matrix}:3: constant 'FailAt={}PROPERTIES(**)Bogus' in run 'n=1' holds the cfg keyword PROPERTIES`,
+  ];
+  for (const engineName of ["tlc", "everystate"]) {
+    const result = run(dir, "mutate.py", [join(dir, "One.mutations")], engineEnv(dir, engineName));
+    assert.equal(result.status, 2, `${engineName}\n${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, problems.map(problem => `FAIL ${problem}\n`).join(""));
+  }
+  const record = join(dir, "baseline.json");
+  const baseline = run(dir, "baseline.py", ["record", record, matrix]);
+  assert.equal(baseline.status, 1, baseline.stdout + baseline.stderr);
+  assert.equal(baseline.stdout, `FAIL baseline: ${problems.join("\n")}\n`);
+  assert.equal(existsSync(record), false);
+  assert.equal(existsSync(join(dir, "calls")), false);
+});
+
+test("names and constants that only contain a cfg keyword or a quote reach the cfg intact", () => {
+  const { dir, matrix } = matrixFixture([
+    "spec a/One.tla",
+    "check INVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv",
+    "run n=1 | N=1 Flag=TRUE Ids={NEXT_ID,Initial} Tag=\"a\\\"b\" Note=\"x(y)*z\" Mode=Mode",
+  ], [
+    'for last; do :; done',
+    'cat "$(dirname "$last")/MC.cfg" >> "$TASK_TRACE"',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"));
+  const result = matrix();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8").trimEnd(),
+    'CONSTANTS\n  N = 1\n  Flag = TRUE\n  Ids = {NEXT_ID,Initial}\n  Tag = "a\\"b"\n  Note = "x(y)*z"\n  Mode = Mode\n'
+    + "SPECIFICATION Spec\nINVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv");
 });
 
 test("the matrix runner strips trailing spaces and tabs before | in run labels", () => {
