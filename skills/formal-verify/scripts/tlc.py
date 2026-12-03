@@ -27,9 +27,10 @@ Usage: tlc-matrix.sh <matrix-file> [label-substring]
   TLC_HTML_REPORT=<path>  write a self-contained HTML report to this path
 
 Usage: tlc.py ready
-  Checks TLC_ENGINE, TLC_TIMEOUT, and the selected engine (Java and the pinned or supplied JAR for tlc;
-  everystate 0.4.6 or later for everystate), then reports the temporary directory's free space as
-  storage.py report does. setup.sh tla runs it.
+  Checks TLC_ENGINE, TLC_TIMEOUT, and the selected engine (Java and the pinned or supplied JAR for tlc,
+  then a one-state model that TLC can check only where it may listen on a local port; everystate 0.4.6
+  or later for everystate), then reports the temporary directory's free space as storage.py report does.
+  setup.sh tla runs it.
 """
 from __future__ import annotations
 
@@ -200,6 +201,9 @@ class _Engine:
         self.workers = os.environ.get("TLC_WORKERS") or "auto"
         self._warned_disk = False
 
+    def preflight(self):
+        """Check, before setup reports the engine ready, what its version probe cannot show; nothing by default."""
+
     def _run_watched(self, command, log, progress_label=""):
         if not self._warned_disk:
             self._warned_disk = True
@@ -295,6 +299,15 @@ class Tlc(_Engine):
         got = self._jar_digest()
         if got != self.sha256:
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} has sha256 {got}, want {self.sha256}")
+
+    def preflight(self):
+        """Check a one-state model, so that a sandbox that denies TLC its local port stops setup instead of the first model run."""
+        with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
+            directory = Path(work)
+            (directory / "Preflight.tla").write_text("---- MODULE Preflight ----\nVARIABLE x\nInit == x = 0\nNext == UNCHANGED x\n====\n",
+                                                     encoding="utf-8")
+            # run raises Unavailable when TLC cannot listen; any other outcome is left for the model runs to report.
+            self.run(directory, "Preflight", "INIT Init\nNEXT Next\n", reach=False, workers="1")
 
     def run(self, directory, module, config, reach, workers=None, progress_label=""):
         """Run TLC on module in directory with config; return (exit_status, log, timed_out)."""
@@ -791,7 +804,9 @@ def validate_report_path(raw: str) -> Path | None:
 
 def main():
     if sys.argv[1:] == ["ready"]:
-        print(engine().ready_line)
+        checker = engine()
+        checker.preflight()
+        print(checker.ready_line)
         storage.report()
         return 0
     if not 2 <= len(sys.argv) <= 3:
