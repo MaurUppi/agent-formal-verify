@@ -392,7 +392,8 @@ class Tlc(_Engine):
         # TLC's fingerprint set is an RMI object, so every run exports it on a local port, even on one machine.
         if "java.rmi.server.ExportException: Listen failed on port" in output:
             raise runner.Unavailable("UNAVAILABLE TLC could not listen on a local port (java.rmi.server.ExportException), which it needs even on one machine; "
-                                     "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding")
+                                     "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding, "
+                                     "or with TLC_ENGINE=everystate, which opens no port")
         return status, output, timed_out
 
 

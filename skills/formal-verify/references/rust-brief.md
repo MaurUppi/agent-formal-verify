@@ -137,8 +137,10 @@ production crate, and report the target as not checked by Kani. A harness in a
 separate crate that copies the function checks the copy, not the production
 code, so report it as a model and name the copied source and commit.
 
-Put `<Name>.mutations` beside the production file `<Name>.rs`. Use
-`detects <fully-qualified-harness>` for each mutation. The mutation runner uses
+Put `<Name>.mutations` beside the production file `<Name>.rs`. Write each as a
+`mutation <label>` line, one `detects <fully-qualified-harness>` line, `-`
+lines quoting consecutive lines of `<Name>.rs` that occur once in it, and `+`
+lines replacing them. The mutation runner uses
 the bundled Cargo to find the crate's workspace and local dependencies, copies
 them to temporary storage with their relative paths intact, and checks the
 copied manifest from the original crate directory so Cargo retains configuration
