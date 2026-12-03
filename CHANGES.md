@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.22 - Matrix string constants refuse a backslash
 
 A matrix whose `run` line gives a constant a string that holds a backslash, such as `Tag="a\"b"` or `Mode={"a\qb",Other}`, no longer runs. The matrix runner and `mutate.py` print a `FAIL <matrix>:<line>:` line for it and exit 2 before any run, and `baseline.py record` stops on it with `FAIL baseline:` as it does on the matrix lines that 0.4.21 refuses. TLC 1.7.4 keeps the backslash and the character after it, so `"a\"b"` has 4 characters, while everystate 0.4.6 reads the pair as one TLA+ escape and finds 3; TLC stops on `"a\qb"` with an exception, and everystate reads it as `aqb`. Before this change the same matrix checked a different model on each engine. A string without a backslash, such as `Mode="INIT"` or `Tag="a'b"`, still runs, and no bundled example uses a backslash.
 
