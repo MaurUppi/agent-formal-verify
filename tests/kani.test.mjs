@@ -142,8 +142,20 @@ for (const outcome of ["success", "failure", "unwind", "unsat", "unreachable"]) 
   });
 }
 
+test("Kani reruns a failed assertion with concrete playback when an insufficient bound leaves the harness inconclusive", () => {
+  const { dir, name, report } = kaniFixture("failure");
+  const checks = report.verification_results.results[0].checks;
+  checks.push({ ...checks[0], category: "unwind", status: "Failure", id: 2 });
+  writeJson(join(dir, "report.json"), report);
+  const result = runKani(dir, "kani-check.sh", [dir]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  includes(result.stdout, "bound too low");
+  includes(result.stdout, "Concrete playback unit test fixture");
+  assert.equal(calls(dir).split("--concrete-playback").length - 1, 1, calls(dir));
+});
+
 for (const [label, config, note] of [
-  ["prints no test", { playbackExit: 137 }, "concrete playback printed no test (exit 137)"],
+  ["prints no test", { playbackExit: 137 }, "concrete playback printed no test (exit 137); its output follows:\nKani fixture check with concrete playback"],
   ["cannot run", { deleteDriverAfterCheck: true }, "concrete playback did not run: cannot execute Kani"],
 ]) {
   test(`Kani keeps a failed check's output when its concrete playback rerun ${label}`, () => {

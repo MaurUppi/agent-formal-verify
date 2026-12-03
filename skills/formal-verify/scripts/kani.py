@@ -354,13 +354,14 @@ def replay(crate, work, kani, arguments, name, output, *, cwd):
     # The pinned Kani prints this heading over each test it generates.
     if done.returncode == 1 and "Concrete playback unit test" in rerun:
         return rerun
-    return f"{output}concrete playback printed no test (exit {done.returncode})\n"
+    # The rerun's output gives Kani's reason, such as a time limit or a failure it cannot play back.
+    return f"{output}concrete playback printed no test (exit {done.returncode}); its output follows:\n{rerun}"
 
 
 def verify(crate, work, kani, name, bound, *, cwd=None, playback=False):
     """Check one harness; a report that is malformed or disagrees with the process is inconclusive.
 
-    With playback, a harness whose property fails runs again to print a concrete playback test.
+    With playback, a harness with a failed property check runs again to print a concrete playback test.
     """
     result_file = work / "result.json"
     result_file.unlink(missing_ok=True)
@@ -387,8 +388,8 @@ def verify(crate, work, kani, name, bound, *, cwd=None, playback=False):
         failures = [describe(check) for check, verdict in verdicts if verdict is not Verdict.PASS]
     except (KeyError, TypeError, AttributeError, CheckError) as error:
         return Outcome(Verdict.INCONCLUSIVE, 0, [f"verification did not complete: {error}"], output)
-    # A refuted cover has no trace to play back, and Kani reports its harness as a success.
-    if playback and verdict is Verdict.REFUTED and result["status"] == "Failure":
+    # A refuted cover has no trace to play back. A failed property has one, even beside an inconclusive check.
+    if playback and any(verdict is Verdict.REFUTED and check["status"] == "Failure" for check, verdict in verdicts):
         output = replay(crate, work, kani, arguments, name, output, cwd=cwd)
     return Outcome(verdict, len(verdicts), failures, output)
 
