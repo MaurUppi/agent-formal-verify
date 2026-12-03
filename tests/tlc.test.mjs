@@ -82,7 +82,8 @@ test("TLC that cannot listen on a local port is unavailable to the matrix and mu
     'exit 255',
   ].join("\n"));
   const unavailable = "UNAVAILABLE TLC could not listen on a local port (java.rmi.server.ExportException), which it needs even on one machine; "
-    + "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding";
+    + "run the check where processes may listen on localhost, such as outside a sandbox that denies network binding, "
+    + "or with TLC_ENGINE=everystate, which opens no port";
   for (const [script, file] of [["tlc-matrix.sh", "One.matrix"], ["mutate.py", "One.mutations"]]) {
     const result = run(dir, script, [join(dir, file)], { JAVA: java, TLC_JAR: join(dir, "tools.jar") });
     assert.equal(result.status, 3, result.stdout + result.stderr);
