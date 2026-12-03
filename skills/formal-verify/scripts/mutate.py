@@ -290,7 +290,7 @@ def rust_runner(model, mutations, run):
         selected = {mutation.detects for mutation in mutations}
         kani.reject_should_panic(bounds, sorted(selected))
         for name in sorted(selected):
-            outcome = kani.verify(copy, work, verifier, name, bounds[name].unwind, cwd=project)
+            outcome = kani.verify(copy, work, verifier, name, bounds[name].unwind, cwd=project, playback=True)
             if outcome.verdict is not kani.Verdict.PASS:
                 stop(f"unmutated Rust harness '{name}' did not pass: "
                      + "; ".join(outcome.failures) + "\n" + outcome.output)

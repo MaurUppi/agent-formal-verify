@@ -340,15 +340,35 @@ def describe(check):
             f"{location['file']}:{location['line']}:{location['column']}")
 
 
-def verify(crate, work, kani, name, bound, *, cwd=None):
-    """Check one harness; a report that is malformed or disagrees with the process is inconclusive."""
+def replay(crate, work, kani, arguments, name, output, *, cwd):
+    """Rerun a failed check with Kani's concrete playback; keep output unless the rerun prints a test.
+
+    Playback turns off CBMC's formula slicing, which can multiply the solver's time and memory.
+    """
+    try:
+        done = invoke(crate, work, kani, *arguments, "-Z", "concrete-playback", "--concrete-playback", "print",
+                      "--output-format", "regular", cwd=cwd, label=f"{name} playback")
+    except CheckError as error:
+        return f"{output}concrete playback did not run: {error}\n"
+    rerun = done.stdout + done.stderr
+    # The pinned Kani prints this heading over each test it generates.
+    if done.returncode == 1 and "Concrete playback unit test" in rerun:
+        return rerun
+    # The rerun's output gives Kani's reason, such as a time limit or a failure it cannot play back.
+    return f"{output}concrete playback printed no test (exit {done.returncode}); its output follows:\n{rerun}"
+
+
+def verify(crate, work, kani, name, bound, *, cwd=None, playback=False):
+    """Check one harness; a report that is malformed or disagrees with the process is inconclusive.
+
+    With playback, a harness with a failed property check runs again to print a concrete playback test.
+    """
     result_file = work / "result.json"
     result_file.unlink(missing_ok=True)
+    arguments = ("--harness", name, "--exact", "--unwind", str(bound), "-Z", "unstable-options",
+                 "--harness-timeout", kani.timeout)
     try:
-        done = invoke(crate, work, kani, "--harness", name, "--exact", "--unwind", str(bound),
-                      "-Z", "unstable-options", "--harness-timeout", kani.timeout,
-                      "--export-json", str(result_file),
-                      "-Z", "concrete-playback", "--concrete-playback", "print",
+        done = invoke(crate, work, kani, *arguments, "--export-json", str(result_file),
                       "--output-format", "regular", cwd=cwd, label=name)
     except CheckError as error:
         return Outcome(Verdict.INCONCLUSIVE, 0, [str(error)], "")
@@ -368,6 +388,9 @@ def verify(crate, work, kani, name, bound, *, cwd=None):
         failures = [describe(check) for check, verdict in verdicts if verdict is not Verdict.PASS]
     except (KeyError, TypeError, AttributeError, CheckError) as error:
         return Outcome(Verdict.INCONCLUSIVE, 0, [f"verification did not complete: {error}"], output)
+    # A refuted cover has no trace to play back. A failed property has one, even beside an inconclusive check.
+    if playback and any(verdict is Verdict.REFUTED and check["status"] == "Failure" for check, verdict in verdicts):
+        output = replay(crate, work, kani, arguments, name, output, cwd=cwd)
     return Outcome(verdict, len(verdicts), failures, output)
 
 
@@ -401,7 +424,7 @@ def main():
             return 1
         passed = 0
         for name in names:
-            outcome = verify(crate, work, kani, name, bounds[name].unwind)
+            outcome = verify(crate, work, kani, name, bounds[name].unwind, playback=True)
             ok = outcome.verdict is Verdict.PASS
             passed += ok
             print(f"{'PASS' if ok else 'FAIL'} {name} unwind={bounds[name].unwind} checks={outcome.checks}"

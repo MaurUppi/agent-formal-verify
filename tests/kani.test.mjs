@@ -122,6 +122,51 @@ for (const outcome of ["success", "failure", "unwind", "unsat", "unreachable"]) 
     if (outcome === "unwind") includes(result.stdout, "bound too low");
     if (outcome !== "success") includes(result.stdout, "src/lib.rs:");
   });
+
+  // Concrete playback turns off CBMC's formula slicing, so only a failed property pays for it.
+  const playback = outcome === "failure";
+  test(`Kani checks a ${outcome} harness without concrete playback${playback ? ", then reruns it with playback" : ""}`, () => {
+    const { dir, name } = kaniFixture(outcome);
+    const result = runKani(dir, "kani-check.sh", [dir]);
+    assert.equal(result.status, outcome === "success" ? 0 : 1, result.stdout + result.stderr);
+    const checks = calls(dir).split("\n").filter((line) => line.includes("--harness "));
+    assert.equal(checks.length, playback ? 2 : 1, calls(dir));
+    for (const check of checks) includes(check, `--harness ${name} --exact --unwind 3`);
+    excludes(checks[0], "concrete-playback");
+    if (playback) {
+      includes(checks[1], "-Z concrete-playback --concrete-playback print");
+      includes(checks[1], "--harness-timeout 5m");
+      includes(result.stdout, "Kani fixture check with concrete playback\nConcrete playback unit test fixture");
+      excludes(result.stdout, "without concrete playback");
+    } else excludes(result.stdout, "Concrete playback unit test");
+  });
+}
+
+test("Kani reruns a failed assertion with concrete playback when an insufficient bound leaves the harness inconclusive", () => {
+  const { dir, name, report } = kaniFixture("failure");
+  const checks = report.verification_results.results[0].checks;
+  checks.push({ ...checks[0], category: "unwind", status: "Failure", id: 2 });
+  writeJson(join(dir, "report.json"), report);
+  const result = runKani(dir, "kani-check.sh", [dir]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  includes(result.stdout, "bound too low");
+  includes(result.stdout, "Concrete playback unit test fixture");
+  assert.equal(calls(dir).split("--concrete-playback").length - 1, 1, calls(dir));
+});
+
+for (const [label, config, note] of [
+  ["prints no test", { playbackExit: 137 }, "concrete playback printed no test (exit 137); its output follows:\nKani fixture check with concrete playback"],
+  ["cannot run", { deleteDriverAfterCheck: true }, "concrete playback did not run: cannot execute Kani"],
+]) {
+  test(`Kani keeps a failed check's output when its concrete playback rerun ${label}`, () => {
+    const { dir, name } = kaniFixture("failure", config);
+    const result = runKani(dir, "kani-check.sh", [dir]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    includes(result.stdout, `FAIL ${name} unwind=3 checks=1: assertion`);
+    includes(result.stdout, `Kani fixture check without concrete playback\n${note}`);
+    includes(result.stdout, "SUMMARY 0 of 1 harnesses passed");
+    excludes(result.stderr, "Traceback");
+  });
 }
 
 for (const damage of ["unknown status", "wrong version", "wrong harness", "incomplete", "empty checks"]) {
@@ -281,6 +326,7 @@ for (const outcome of ["success", "failure"]) {
     assert.equal(result.status, outcome === "success" ? 1 : 0, result.stdout + result.stderr);
     includes(result.stdout, `${outcome === "success" ? "MISSED" : "DETECTED"} guard`);
     assert.equal(readFileSync(join(dir, "src/lib.rs"), "utf8"), "old\n");
+    excludes(calls(dir), "concrete-playback");
   });
 }
 
@@ -762,6 +808,8 @@ for (const outcome of ["failure", "unwind", "timeout"]) {
     includes(result.stdout, `unmutated Rust harness '${name}' did not pass`);
     excludes(result.stdout, "DETECTED");
     assert.equal(calls(dir).split("--export-json").length - 1, 1);
+    if (outcome === "failure") includes(result.stdout, "Concrete playback unit test fixture");
+    else excludes(calls(dir), "concrete-playback");
   });
 }
 
