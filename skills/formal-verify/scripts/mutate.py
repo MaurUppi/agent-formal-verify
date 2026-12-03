@@ -14,7 +14,10 @@ per mutation:
                                     targets, or a Lean proof no mutation breaks
 
 A TLA+ mutation is checked against the property or reach operator it names,
-using the matrix runs. A Lean mutation is elaborated in the project, the mutated
+using the matrix runs. A run under a symmetry line adds "under symmetry
+<Operator>" after the run's name in a DETECTED line, and a MISSED line names
+each such run that passes, as "MISSED <label>: run '<run>' passes under symmetry
+<Operator>". A Lean mutation is elaborated in the project, the mutated
 module alone, and reported with the theorems, lemmas, examples and #guard
 lines that fail. Every public theorem recorded in the model's .statements file
 must have its proof fail on some mutation; a failing #guard does not cover it.
@@ -188,13 +191,10 @@ def make_mutation(label, directives, model, text, language):
 
 def check_tla(plan, checker, mutation, work):
     try:
-        detection = plan.check(checker, mutation.detects, mutation.only, mutation.apply(), work)
+        detected, detail = plan.check(checker, mutation.detects, mutation.only, mutation.apply(), work)
     except ValueError as error:
         return Result(Verdict.ERROR, str(error))
-    covers = frozenset({mutation.detects})
-    if detection is None:
-        return Result(Verdict.MISSED, covers=covers)
-    return Result(Verdict.DETECTED, detection, covers)
+    return Result(Verdict.DETECTED if detected else Verdict.MISSED, detail, frozenset({mutation.detects}))
 
 
 def check_lean(broken_checks, mutation, work):

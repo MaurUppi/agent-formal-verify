@@ -831,6 +831,27 @@ test("a symmetry line adds SYMMETRY to each run and reach check of its section, 
   assert.deepEqual(calls.slice(0, 2), ["SYMMETRY Perms\n", "SYMMETRY Perms\nINVARIANTS Small\n"]);
   assert.match(calls[2], /^SYMMETRY Perms\nINVARIANT Reach[a-f0-9]+Negated\n$/);
   assert.deepEqual(calls.slice(3), ["none\n", ""]);
+  assert.equal(result.stdout, [
+    "ENGINE TLC 2.19 (custom JAR)",
+    "PASS One first 4 distinct states found under symmetry Perms",
+    "PASS One second 4 distinct states found under symmetry Perms",
+    "PASS One reach Full first under symmetry Perms: shortest trace 2 states (1 transitions)",
+    "PASS Two third 4 distinct states found",
+    "SUMMARY 3 of 3 runs passed, 1 of 1 reach checks passed, 12 distinct states in total",
+    "",
+  ].join("\n"));
+});
+
+test("a failing run or reach check under symmetry names the operator before the colon", () => {
+  const { matrix } = reachFixture(["spec a/One.tla", "symmetry Perms", "check INVARIANTS Small", "reach Full | n=4", "run n=4 | N=4"], [
+    'for last; do :; done',
+    'grep -q "^INVARIANT Reach" "$(dirname "$last")/MC.cfg" && { echo "Model checking completed. No error has been found."; exit 0; }',
+    'cat "$TLC_LOG"; exit 12',
+  ].join("\n"), "tlc-invariant.log");
+  const result = matrix();
+  assert.equal(result.status, 1, result.stdout);
+  includes(result.stdout, "\nFAIL One n=4 under symmetry Perms: Error: Invariant Small is violated.\n");
+  includes(result.stdout, "\nFAIL One reach Full n=4 under symmetry Perms: the model never reaches this state\n");
 });
 
 test("a section that checks a property refuses symmetry in either line order and runs without it", () => {
