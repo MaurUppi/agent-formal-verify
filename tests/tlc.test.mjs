@@ -899,7 +899,10 @@ function engineEnv(dir, engineName) {
     : { JAVA: fakeTlc(dir, recordingPass), TLC_JAR: join(dir, "tools.jar") };
 }
 
-// Each line can add a statement to the cfg that TLC or everystate reads, or hide the statements after it.
+const backslashProblem = "holds a backslash inside a string, which TLC and everystate read differently";
+
+// Each line can add a statement to the cfg that TLC or everystate reads, hide the statements after it,
+// or give TLC and everystate different models.
 const cfgInjections = [
   ["check INVARIANTS Small PROPERTIES Bogus", "check name 'PROPERTIES' is a cfg keyword"],
   ["check INVARIANTS TYPE", "check name 'TYPE' is a cfg keyword"],
@@ -927,6 +930,10 @@ const cfgInjections = [
   ["run bad | N=1 FailAt=(*", "constant 'FailAt=(*' in run 'bad' holds the comment opener (*"],
   ['run bad | N=1 Tag="a', `constant 'Tag="a' in run 'bad' opens a string that it does not close`],
   ['run bad | N=1 Tag="#1"', `constant 'Tag="' in run 'bad' opens a string that it does not close`],
+  // TLC 1.7.4 reads "a\"b" as 4 characters and everystate 0.4.6 as 3, and TLC stops on "a\qb", which everystate reads as "aqb".
+  ['run bad | N=1 Tag="a\\"b"', `constant 'Tag="a\\"b"' in run 'bad' ${backslashProblem}`],
+  ['run bad | N=1 Tag={"a\\qb",Other}', `constant 'Tag={"a\\qb",Other}' in run 'bad' ${backslashProblem}`],
+  ['run bad | N=1 Note="a\\"PROPERTIES"', `constant 'Note="a\\"PROPERTIES"' in run 'bad' ${backslashProblem}`],
   ["run bad | N=1 PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt={}",
     "constant name 'PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt' in run 'bad' is not a TLA+ identifier"],
   ["run bad | PROPERTIES=1", "constant name 'PROPERTIES' in run 'bad' is a cfg keyword"],
@@ -969,11 +976,32 @@ test("mutate.py exits 2 and baseline.py fails on the issue's check line and run 
   assert.equal(existsSync(join(dir, "calls")), false);
 });
 
+test("mutate.py exits 2 and baseline.py fails on a backslash in a string constant before TLC runs", () => {
+  const dir = realpathSync(fixture());
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
+  writeFileSync(join(dir, "One.matrix"), 'spec One.tla\ncheck INVARIANTS Small\nrun n=1 | N=1 Tag="a\\"b"\n');
+  writeFileSync(join(dir, "One.mutations"), "mutation skip\ndetects Small\n- x + 1\n+ x + 2\n");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const matrix = join(dir, "One.matrix");
+  const problem = `${matrix}:3: constant 'Tag="a\\"b"' in run 'n=1' ${backslashProblem}`;
+  for (const engineName of ["tlc", "everystate"]) {
+    const result = run(dir, "mutate.py", [join(dir, "One.mutations")], engineEnv(dir, engineName));
+    assert.equal(result.status, 2, `${engineName}\n${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, `FAIL ${problem}\n`);
+  }
+  const record = join(dir, "baseline.json");
+  const baseline = run(dir, "baseline.py", ["record", record, matrix]);
+  assert.equal(baseline.status, 1, baseline.stdout + baseline.stderr);
+  assert.equal(baseline.stdout, `FAIL baseline: ${problem}\n`);
+  assert.equal(existsSync(record), false);
+  assert.equal(existsSync(join(dir, "calls")), false);
+});
+
 test("names and constants that only contain a cfg keyword or a quote reach the cfg intact", () => {
   const { dir, matrix } = matrixFixture([
     "spec a/One.tla",
     "check INVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv",
-    "run n=1 | N=1 Flag=TRUE Ids={NEXT_ID,Initial} Tag=\"a\\\"b\" Note=\"x(y)*z\" Mode=Mode",
+    "run n=1 | N=1 Flag=TRUE Ids={NEXT_ID,Initial} Tag=\"a'b\" Note=\"x(y)*z\" Mode=Mode",
   ], [
     'for last; do :; done',
     'cat "$(dirname "$last")/MC.cfg" >> "$TASK_TRACE"',
@@ -982,7 +1010,7 @@ test("names and constants that only contain a cfg keyword or a quote reach the c
   const result = matrix();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(readFileSync(join(dir, "calls"), "utf8").trimEnd(),
-    'CONSTANTS\n  N = 1\n  Flag = TRUE\n  Ids = {NEXT_ID,Initial}\n  Tag = "a\\"b"\n  Note = "x(y)*z"\n  Mode = Mode\n'
+    'CONSTANTS\n  N = 1\n  Flag = TRUE\n  Ids = {NEXT_ID,Initial}\n  Tag = "a\'b"\n  Note = "x(y)*z"\n  Mode = Mode\n'
     + "SPECIFICATION Spec\nINVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv");
 });
 
@@ -990,14 +1018,14 @@ test("a cfg keyword as a whole value, a whole set element or in a string, and a 
   const { dir, matrix } = reachFixture([
     "spec a/One.tla",
     "reach INIT | n=1",
-    'run n=1 | N=1 Mode=INIT Kinds={TYPE,{VIEW},CONSTANTS} Tag="INVARIANT" Note="a\\"PROPERTIES"',
+    'run n=1 | N=1 Mode=INIT Kinds={TYPE,{VIEW},CONSTANTS} Tag="INVARIANT" Note="a,PROPERTIES"',
   ], 'for last; do :; done\ncat "$(dirname "$last")/MC.cfg" "$last" >> "$TASK_TRACE"\n' + reachJava);
   const result = matrix();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   includes(result.stdout, "PASS One n=1 4 distinct states found\n");
   includes(result.stdout, "PASS One reach INIT n=1: shortest trace 2 states (1 transitions)\n");
   const calls = readFileSync(join(dir, "calls"), "utf8");
-  includes(calls, 'CONSTANTS\n  N = 1\n  Mode = INIT\n  Kinds = {TYPE,{VIEW},CONSTANTS}\n  Tag = "INVARIANT"\n  Note = "a\\"PROPERTIES"\nSPECIFICATION Spec\n');
+  includes(calls, 'CONSTANTS\n  N = 1\n  Mode = INIT\n  Kinds = {TYPE,{VIEW},CONSTANTS}\n  Tag = "INVARIANT"\n  Note = "a,PROPERTIES"\nSPECIFICATION Spec\n');
   assert.match(calls, /^Reach[a-f0-9]+Negated == ~INIT$/m);
 });
 
