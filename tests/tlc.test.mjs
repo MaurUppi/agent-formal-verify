@@ -98,14 +98,16 @@ test("TLC that cannot listen on a local port is unavailable to setup and to the 
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\nrun\n");
 });
 
-test("TLC setup checks one model and leaves nothing in TMPDIR", () => {
+test("TLC setup checks one model, warns of low space once and leaves nothing in TMPDIR", () => {
   const dir = fixture();
   const tmp = join(dir, "tmp");
   writeFileSync(join(dir, "tools.jar"), "user supplied");
   const java = fakeTlc(dir, 'echo run >> "$TASK_TRACE"\necho "Model checking completed. No error has been found."');
-  const result = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp });
+  const result = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp, FORMAL_MIN_FREE_GIB: "999999" });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(result.stdout.startsWith(`READY TLC ${join(dir, "tools.jar")}\n`), result.stdout);
+  includes(result.stdout, "\nWARN low free space");
+  excludes(result.stderr, "WARN");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\n");
   assert.deepEqual(readdirSync(tmp), []);
 });

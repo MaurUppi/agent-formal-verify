@@ -304,9 +304,10 @@ class Tlc(_Engine):
         """Check a one-state model, so that a sandbox that denies TLC its local port stops setup instead of the first model run."""
         with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
             directory = Path(work)
-            (directory / "Preflight.tla").write_text("---- MODULE Preflight ----\nVARIABLE x\nInit == x = 0\nNext == UNCHANGED x\n====\n",
-                                                     encoding="utf-8")
+            (directory / "Preflight.tla").write_text("---- MODULE Preflight ----\nVARIABLE x\nInit == x = 0\nNext == UNCHANGED x\n====\n", encoding="utf-8")
             # run raises Unavailable when TLC cannot listen; any other outcome is left for the model runs to report.
+            # Setup reports free space after this, so the run's own low-space warning would repeat it.
+            self._warned_disk = True
             self.run(directory, "Preflight", "INIT Init\nNEXT Next\n", reach=False, workers="1")
 
     def run(self, directory, module, config, reach, workers=None, progress_label=""):
