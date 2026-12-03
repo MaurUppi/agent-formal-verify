@@ -269,7 +269,9 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
   const interrupted = join(cache, "lean-analysis-build.abcdefgh");
   mkdirSync(interrupted);
   writeFileSync(join(interrupted, ".agent-formal-verify-analysis"), "");
-  writeFileSync(join(interrupted, "LeanAnalysis.c"), "");
+  for (const name of ["LeanAnalysis.c", "LeanAnalysis.c.tmp53257", "LeanAnalysis-f7d64dd3.o.tmp", "lean-analysis.tmpe1a33ec"]) {
+    writeFileSync(join(interrupted, name), "");
+  }
   const preserved = ["build.gradle", "lean-analysis-notes.md", "lean-analysis-1111111111111111"];
   for (const name of preserved) writeFileSync(join(cache, name), "keep");
   const neighbors = ["lean-analysis-notes", "lean-analysis-2222222222222222", "lean-analysis-build.ijklmnop"];
