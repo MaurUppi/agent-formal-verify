@@ -8,7 +8,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 scripts=$ROOT/skills/formal-verify/scripts
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+# A cache of its own shows that the pin's compiler built the analysis, rather than lean --run standing in for it.
+LEAN_ANALYSIS_CACHE=$(mktemp -d)
+export LEAN_ANALYSIS_CACHE
+trap 'rm -rf "$work" "$LEAN_ANALYSIS_CACHE"' EXIT
 # shellcheck source=tests/lib.sh
 source "$ROOT/tests/lib.sh"
 lean_project "$work"
@@ -28,6 +31,10 @@ end Step
 EOF
 printf 'mutation no increment\n- n + 1\n+ n\n' > "$work/Model/Step.mutations"
 bash "$scripts/lean-check.sh" "$work" --freeze Model/Step.lean
+if ! [ -x "$(find "$LEAN_ANALYSIS_CACHE" -path '*/lean-analysis-*/lean-analysis' -type f)" ]; then
+  echo "FAIL no native build of lean-analysis.lean in $LEAN_ANALYSIS_CACHE"
+  exit 1
+fi
 bash "$scripts/lean-check.sh" "$work"
 # An indented vacuous theorem that shares its name with another must not escape coverage.
 rejected python3 "$scripts/mutate.py" "$work/Model/Step.mutations" > "$work/result"

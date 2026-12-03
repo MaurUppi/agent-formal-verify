@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { assertProcessStopped, command, disconnectProgress, elanListsPin, excludes, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
@@ -131,6 +131,8 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
     // Lake writes notices, such as one for a project with both lakefiles, to stderr.
     '[ "$7" = printenv ] && { echo "info: [root]: lakefile.lean and lakefile.toml are both present; using lakefile.lean" >&2; echo "$LEAN_PATH"; exit 0; }',
     'if [[ "$8" == */lean-replay.lean ]]; then echo replay >> "$TASK_TRACE"; sed "s/^/replaying /" "$AFV_REPLAY_MODULES"; [ -z "$TASK_REPLAY" ] || { echo "$TASK_REPLAY"; exit 1; }; exit 0; fi',
+    // A native build of the analysis runs in lake env as a program of its own.
+    'if [[ "$7" == */lean-analysis-* ]]; then exec "${@:7}"; fi',
     'if [[ "$9" == */lean-analysis.lean && "${10}" == audit ]]; then echo audit >> "$TASK_TRACE"; sed "s/^/module /" "${@: -1}"; printf "%s\\n" "$TASK_AUDIT"; exit 0; fi',
     'shift 6; printf "%s\\n" "$@" > "$TASK_BUILT"',
     `[ ${status} -ne 0 ] || for target; do target=\${target#"$TASK_PROJECT/"}; echo "$TASK_PROJECT/.lake/build/lib/lean/\${target%.lean:olean}.olean"; done`,
@@ -234,6 +236,55 @@ test("the Lean checker replays the built modules through the kernel when the pin
   includes(result.stdout, "REPLAYED 2 modules through the Lean kernel\n");
   includes(result.stdout, "no added axiom, kernel replay passed");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "audit\naudit\nreplay\n");
+});
+
+test("the Lean checker builds the analysis once with the pin's compiler into its cache and runs that build", () => {
+  // The fixture's first check runs lean-analysis.lean from source, since its toolchain has no leanc.
+  const { dir, check, result: source } = leanFixture("lake-search.log");
+  const toolchain = join(dir, "toolchain");
+  mkdirSync(join(toolchain, "bin"), { recursive: true });
+  command(toolchain, "lean", 'echo "lean $*" >> "$TASK_TRACE"; [ "$2" = -c ] && cp "$4" "$3"');
+  // leanc compiles C, then links the program, which audits as the fixture's lake env does.
+  command(toolchain, "leanc", [
+    'echo "leanc $1" >> "$TASK_TRACE"',
+    '[ -z "$TASK_LEANC_ERROR" ] || { echo "$TASK_LEANC_ERROR" >&2; exit 1; }',
+    'if [ "$1" = -c ]; then cp "$4" "$3"; exit 0; fi',
+    `printf '%s\\n' '#!/bin/bash' 'echo native >> "$TASK_TRACE"' 'sed "s/^/module /" "\${@: -1}"' 'printf "%s\\n" "$TASK_AUDIT"' > "$2"`,
+    'chmod +x "$2"',
+  ].join("\n"));
+  // Building deletes a build that no check has used for a week, and nothing else in the directory.
+  const cache = join(dir, "cache");
+  mkdirSync(join(cache, "lean-analysis-build.old"), { recursive: true });
+  for (const name of ["lean-analysis-0000000000000000", "build.gradle"]) writeFileSync(join(cache, name), "");
+  const longAgo = new Date("2026-01-01");
+  for (const name of readdirSync(cache)) utimesSync(join(cache, name), longAgo, longAgo);
+  const extra = { TASK_PREFIX: toolchain, LEAN_ANALYSIS_CACHE: cache };
+  const skill = readdirSync(scripts);
+  writeFileSync(join(dir, "calls"), "");
+  for (let i = 0; i < 2; i++) {
+    const result = check(undefined, undefined, extra);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout, source.stdout);
+    assert.equal(result.stderr, source.stderr);
+  }
+  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  assert.equal(calls.filter((line) => line.startsWith("lean --root=")).length, 1);
+  assert.deepEqual(calls.filter((line) => line.startsWith("leanc ")), ["leanc -c", "leanc -o"]);
+  assert.deepEqual(calls.filter((line) => line === "native" || line === "audit"), ["native", "native"]);
+  assert.deepEqual(readdirSync(cache).sort().map((name) => name.replace(/[0-9a-f]{16}$/, "<digest>")),
+    ["build.gradle", "lean-analysis-<digest>"]);
+  assert.deepEqual(readdirSync(scripts), skill);
+
+  // A failed build runs the analysis from source, with the same output, and says why on stderr.
+  rmSync(cache, { recursive: true });
+  writeFileSync(join(dir, "calls"), "");
+  const failed = check(undefined, undefined, { ...extra, TASK_LEANC_ERROR: "leanc: cannot link" });
+  assert.equal(failed.status, 0, failed.stdout + failed.stderr);
+  assert.equal(failed.stdout, source.stdout);
+  includes(failed.stderr, "[lean] running lean-analysis.lean from source: native build step ");
+  includes(failed.stderr, " exited 1\nleanc: cannot link\n");
+  assert.deepEqual(readFileSync(join(dir, "calls"), "utf8").trim().split("\n").filter((line) => line === "native" || line === "audit"), ["audit"]);
+  assert.deepEqual(readdirSync(cache), []);
 });
 
 test("long Lake steps report their elapsed time on stderr without changing stdout", () => {

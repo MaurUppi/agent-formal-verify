@@ -26,6 +26,7 @@ if __name__ == "__main__":
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, signal.SIG_DFL)
 
+import functools
 import hashlib
 import json
 import os
@@ -34,6 +35,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import suppress
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -49,10 +52,24 @@ SORRY = re.compile(r"(warning|error): .*: declaration uses .sorry.")
 AUDITED = re.compile(r"AUDITED [0-9]+ declarations")
 BLANK = re.compile(r"[ \t\n\r\f\v]*")
 OLD_LAKE = re.compile(r"error: (unknown command 'query'|invalid script spec)")
+ANALYSIS = HERE / "lean-analysis.lean"
+# The pin's own compiler builds lean-analysis.lean into a program, as Lake builds an executable that supports the
+# interpreter: -rdynamic lets the interpreter find the native code of the modules that the analysis imports.
+NATIVE_BUILD = (
+    ("{lean}", "--root={work}", "-c", "{work}/LeanAnalysis.c", "{work}/LeanAnalysis.lean"),
+    ("{leanc}", "-c", "-o", "{work}/LeanAnalysis.o", "{work}/LeanAnalysis.c", "-O3", "-DNDEBUG"),
+    ("{leanc}", "-o", "{work}/lean-analysis", "{work}/LeanAnalysis.o", "-rdynamic"),
+)
+# A build that no check has used for this long, or a build directory left by a killed build, is deleted.
+STALE_SECONDS = 7 * 24 * 3600
 
 
 class CheckError(Exception):
     """The project cannot be checked as given; the message is the FAIL line to print."""
+
+
+class BuildError(Exception):
+    """The native build of lean-analysis.lean failed; the message says which step and why."""
 
 
 def lines(text):
@@ -147,6 +164,96 @@ def step(command, *, merge=True, env=None, label=None):
                                  errors="replace", env=env)
     except OSError as error:
         return 127, "", f"cannot run {command[0]}: {error}\n"
+
+
+@functools.cache
+def toolchain_prefix(toolchain):
+    """Return the status, output and errors of the pin's lean --print-prefix, which runs once per process."""
+    return step(["elan", "run", toolchain, "lean", "--print-prefix"], merge=False)
+
+
+@functools.cache
+def analysis(toolchain):
+    """Return the command that runs lean-analysis.lean in lake env: its native build, or lean --run.
+
+    lean --run elaborates the analysis and imports Lean for it on every call, and the analysis then imports Lean
+    again for the model. The native build does neither. A pin without lean and leanc in its prefix runs the source,
+    and so does a failed build, which says why on stderr.
+    """
+    source = ["lean", "--run", str(ANALYSIS)]
+    status, prefix, _ = toolchain_prefix(toolchain)
+    prefix = Path(prefix.rstrip("\n"))
+    tools = {name: prefix / "bin" / name for name in ("lean", "leanc")}
+    if status or not prefix.is_absolute() or not all(os.access(tool, os.X_OK) for tool in tools.values()):
+        return source
+    try:
+        return [str(native_analysis(tools))]
+    except (BuildError, OSError) as error:
+        processes.report_progress(f"[lean] running lean-analysis.lean from source: {error}")
+        return source
+
+
+def analysis_cache():
+    """Return LEAN_ANALYSIS_CACHE, or the directory for native analysis builds under ~/.cache."""
+    configured = os.environ.get("LEAN_ANALYSIS_CACHE")
+    if configured:
+        return Path(configured).absolute()
+    # expanduser returns ~ unchanged when it cannot find the home directory.
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home):
+        raise OSError("set LEAN_ANALYSIS_CACHE or HOME to cache the native analysis build")
+    return Path(home, ".cache/agent-formal-verify/lean-analysis")
+
+
+def native_analysis(tools):
+    """Return the native build of lean-analysis.lean for the toolchain of these tools, building it on first use.
+
+    A build is named for the analysis source, the build steps and the toolchain's lean, so a changed toolchain at the
+    same path gets its own build. Each build directory lands whole by a rename, so parallel checks may build at once.
+    """
+    text = ANALYSIS.read_bytes()
+    lean = tools["lean"].stat()
+    identity = repr((NATIVE_BUILD, str(tools["lean"]), lean.st_size, lean.st_mtime_ns)).encode("utf-8")
+    cache = analysis_cache()
+    build = cache / f"lean-analysis-{hashlib.sha256(identity + text).hexdigest()[:16]}"
+    program = build / "lean-analysis"
+    if not program.is_file():
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="lean-analysis-build.", dir=cache))
+        try:
+            (work / "LeanAnalysis.lean").write_bytes(text)
+            names = tools | {"work": work}
+            for template in NATIVE_BUILD:
+                command = [part.format(**names) for part in template]
+                done = processes.run_captured(command, label="[lean] analysis build", encoding="utf-8", errors="replace")
+                if done.returncode:
+                    log = lines(done.stdout + done.stderr)[-20:]
+                    raise BuildError("\n".join([f"native build step {' '.join(command)} exited {done.returncode}", *log]))
+            try:
+                os.rename(work, build)
+            except OSError:
+                # A parallel check renamed its build first.
+                if not program.is_file():
+                    raise
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        cutoff = time.time() - STALE_SECONDS
+        for entry in cache.glob("lean-analysis-*"):
+            with suppress(OSError):
+                if entry == build or entry.lstat().st_mtime >= cutoff:
+                    continue
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+    # A directory on a file system mounted noexec holds programs that cannot run.
+    if not os.access(program, os.X_OK):
+        raise BuildError(f"cannot run {program}; set LEAN_ANALYSIS_CACHE to a directory where programs can run")
+    # A build in use is never stale. Its directory carries the mark: on macOS, touching the program itself made its
+    # next run about 0.8 s slower.
+    with suppress(OSError):
+        os.utime(build)
+    return program
 
 
 def project_files(project):
@@ -347,7 +454,7 @@ def checked(project, toolchain, files, freeze, out, work):
             return 1
         module_list = work / "modules"
         module_list.write_text("".join(name + "\n" for name in modules), encoding="utf-8")
-        audit_status, output, _ = step([*lake, "env", "lean", "--run", str(HERE / "lean-analysis.lean"),
+        audit_status, output, _ = step([*lake, "env", *analysis(toolchain),
                                         "audit", *(["--freeze"] if freeze else []), str(module_list)], label="audit")
         audit = lines(output)
         if not any(AUDITED.fullmatch(line) for line in audit):
@@ -409,7 +516,7 @@ def checked(project, toolchain, files, freeze, out, work):
     # replays every declaration of the built modules through the kernel and rejects it. Use its exact-module
     # replayer rather than its CLI's prefix search, which also finds deleted sources' cached objects. A named
     # module rests on the project modules it imports, so replay those too.
-    status, prefix, errors = step(["elan", "run", toolchain, "lean", "--print-prefix"], merge=False)
+    status, prefix, errors = toolchain_prefix(toolchain)
     prefix = prefix.rstrip("\n")
     compiler = os.path.join(prefix, "bin", "lean")
     if status or not os.path.isabs(prefix) or not os.path.isfile(compiler) or not os.access(compiler, os.X_OK):
