@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,11 @@ NATIVE_BUILD = (
 )
 # A build that no check has used for this long, or a build directory left by a killed build, is deleted.
 STALE_SECONDS = 7 * 24 * 3600
+CACHE_BUILD_NAME = re.compile(r"lean-analysis-(?:[0-9a-f]{16}|build\.[a-z0-9_]{8})")
+CACHE_MARKER = ".agent-formal-verify-analysis"
+CACHE_ARTIFACTS = {CACHE_MARKER, "LeanAnalysis.lean", "LeanAnalysis.c", "LeanAnalysis.o", "lean-analysis"}
+# Both released versions with unmarked native builds (0.4.21 and 0.4.22) copied this exact source.
+LEGACY_ANALYSIS_SHA256 = "7379ce2b155d8e151f095fd6456cabd32953a8af44e8f6d42bba1139001fd707"
 
 
 class CheckError(Exception):
@@ -220,6 +226,40 @@ def toolchain_files(prefix):
     return sorted((path, (status := os.stat(path)).st_size, status.st_mtime_ns) for path in files)
 
 
+def legacy_analysis_copy(path):
+    """Recognize the helper source left in an unmarked build by 0.4.21 and 0.4.22."""
+    with suppress(OSError):
+        status = path.lstat()
+        if stat.S_ISREG(status.st_mode) and status.st_size == 22152:
+            return hashlib.sha256(path.read_bytes()).hexdigest() == LEGACY_ANALYSIS_SHA256
+    return False
+
+
+def prune_analysis_cache(cache, current):
+    cutoff = time.time() - STALE_SECONDS
+    for entry in cache.glob("lean-analysis-*"):
+        if entry == current or not CACHE_BUILD_NAME.fullmatch(entry.name):
+            continue
+        with suppress(OSError):
+            status = entry.lstat()
+            if not stat.S_ISDIR(status.st_mode) or status.st_mtime >= cutoff:
+                continue
+            artifacts = list(entry.iterdir())
+            if any(p.name not in CACHE_ARTIFACTS or not stat.S_ISREG(p.lstat().st_mode) for p in artifacts):
+                continue
+            owner = entry / CACHE_MARKER
+            if owner not in artifacts:
+                owner = entry / "LeanAnalysis.lean"
+                if not legacy_analysis_copy(owner):
+                    continue
+            # Keep the ownership evidence until the last unlink so an interrupted prune can finish next time.
+            artifacts.remove(owner)
+            for artifact in artifacts:
+                artifact.unlink()
+            owner.unlink()
+            entry.rmdir()
+
+
 def native_analysis(tools):
     """Return the native build of lean-analysis.lean for the toolchain of these tools, building it on first use.
 
@@ -236,6 +276,7 @@ def native_analysis(tools):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="lean-analysis-build.", dir=cache))
         try:
+            (work / CACHE_MARKER).touch()
             (work / "LeanAnalysis.lean").write_bytes(text)
             names = tools | {"work": work}
             for template in NATIVE_BUILD:
@@ -252,15 +293,7 @@ def native_analysis(tools):
                     raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        cutoff = time.time() - STALE_SECONDS
-        for entry in cache.glob("lean-analysis-*"):
-            with suppress(OSError):
-                if entry == build or entry.lstat().st_mtime >= cutoff:
-                    continue
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-                else:
-                    entry.unlink()
+        prune_analysis_cache(cache, build)
     # A directory on a file system mounted noexec holds programs that cannot run.
     if not os.access(program, os.X_OK):
         raise BuildError(f"cannot run {program}; set LEAN_ANALYSIS_CACHE to a directory where programs can run")
