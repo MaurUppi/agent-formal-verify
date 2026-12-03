@@ -490,8 +490,7 @@ class _Section:
                 self.tasks.append(Task(spec, run, reach=reach))
         if not symmetries:
             return
-        # TLC can miss a liveness violation under symmetry, so a refused section runs without it.
-        liveness = [check.line for check in checks if check.kind.startswith("PROPERT")]
+        liveness =[check.line for check in checks if check.kind.startswith("PROPERT")]
         if len(symmetries) > 1:
             refusal = f"symmetry lines {', '.join(symmetries)} in one {spec} section, which runs without symmetry; give it one symmetry line"
         elif liveness:
@@ -566,8 +565,8 @@ class MutationPlan:
                 checks = tuple(Check(f"{check.kind} {detector}", check.kind, (detector,))
                                for check in task.checks if detector in check.names)
                 if checks:
-                    yield Task(self._spec.name, task.run, checks,
-                               check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks), symmetry=task.symmetry)
+                    yield replace(task, spec=self._spec.name, checks=checks,
+                                  check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks))
 
     def selected(self, detector, only):
         """Return the tasks that check a mutation naming detector and only; raise ValueError when none can."""
