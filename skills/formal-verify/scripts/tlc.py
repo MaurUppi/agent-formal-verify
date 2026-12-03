@@ -12,9 +12,18 @@ Matrix file, one directive per line (# starts a comment):
                               TLC checks the formula it names Spec
   check <cfg line>            an INVARIANTS or PROPERTIES line, kept until the next spec
   reach <Operator> | <label-substring>   a witness in the first matching run
+  symmetry <Operator>         at most one per spec section: adds SYMMETRY <Operator> to the
+                              cfg of each run and reach check of the section, wherever the
+                              line stands in it; refused, with no symmetry applied, in a
+                              section that checks a PROPERTY or PROPERTIES
   run <label> | <Name=Value ...>   one TLC run with those CONSTANTS
 
 A malformed directive prints a FAIL line and the runner goes on to the next.
+A line that could change the cfg beyond itself stops the runner before any run
+with a FAIL <matrix>:<line>: line for each and status 2: a check name, reach or
+symmetry operator or constant name that is not a TLA+ identifier, or is a cfg keyword or
+TLA+ reserved word, and a constant value that holds a cfg keyword (even inside a
+string), a comment opener or a string that it does not close.
 
 Usage: tlc-matrix.sh <matrix-file> [label-substring]
   TLC_ENGINE=<name>  TLA+ engine: tlc (default) or everystate
@@ -27,9 +36,10 @@ Usage: tlc-matrix.sh <matrix-file> [label-substring]
   TLC_HTML_REPORT=<path>  write a self-contained HTML report to this path
 
 Usage: tlc.py ready
-  Checks TLC_ENGINE, TLC_TIMEOUT, and the selected engine (Java and the pinned or supplied JAR for tlc;
-  everystate 0.4.6 or later for everystate), then reports the temporary directory's free space as
-  storage.py report does. setup.sh tla runs it.
+  Checks TLC_ENGINE, TLC_TIMEOUT, and the selected engine (Java and the pinned or supplied JAR for tlc,
+  then a one-state model that TLC can check only where it may listen on a local port; everystate 0.4.6
+  or later for everystate), then reports the temporary directory's free space as storage.py report does.
+  setup.sh tla runs it.
 """
 from __future__ import annotations
 
@@ -61,7 +71,26 @@ import storage
 import tlc_trace
 
 CHECK_KINDS = ("INVARIANT", "INVARIANTS", "PROPERTY", "PROPERTIES")
-REACH = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]*)\s*\|\s*(.*\S)\s*")
+REACH = re.compile(r"([^\s|]+)\s*\|\s*(.*\S)\s*")
+# The words that start a cfg statement: TLC's (tla2tools 1.7.4, with ALIAS and POSTCONDITION from later TLC) and everystate's.
+CFG_KEYWORDS = frozenset({
+    "ACTION_CONSTRAINT", "ACTION_CONSTRAINTS", "ALIAS", "CHECK_DEADLOCK", "CONSTANT", "CONSTANTS", "CONSTRAINT",
+    "CONSTRAINTS", "INIT", "INVARIANT", "INVARIANTS", "NEXT", "POSTCONDITION", "POSTCONDITIONS", "PROPERTIES",
+    "PROPERTY", "SPECIFICATION", "SYMMETRY", "TYPE", "TYPE_CONSTRAINT", "VIEW", "_PERIODIC", "_POSSIBLE", "_RL_REWARD",
+})
+# TLA+'s reserved words. IDENTIFIER rejects the prefixes WF_ and SF_.
+RESERVED_WORDS = frozenset({
+    "ACTION", "ASSUME", "ASSUMPTION", "AXIOM", "BY", "CASE", "CHOOSE", "CONSTANT", "CONSTANTS", "COROLLARY", "DEF",
+    "DEFINE", "DEFS", "DOMAIN", "ELSE", "ENABLED", "EXCEPT", "EXTENDS", "HAVE", "HIDE", "IF", "IN", "INSTANCE", "LAMBDA",
+    "LEMMA", "LET", "LOCAL", "MODULE", "NEW", "OBVIOUS", "OMITTED", "ONLY", "OTHER", "PICK", "PROOF", "PROPOSITION",
+    "PROVE", "QED", "RECURSIVE", "STATE", "SUBSET", "SUFFICES", "TAKE", "TEMPORAL", "THEN", "THEOREM", "UNCHANGED",
+    "UNION", "USE", "VARIABLE", "VARIABLES", "WITH", "WITNESS",
+})
+IDENTIFIER = re.compile(r"(?!WF_|SF_)[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*")
+WORD = re.compile(r"[A-Za-z0-9_]+")
+COMMENT_OPENERS = ("(*", "\\*")
+# Text whose every double quote opens a string that a later quote closes, where a backslash escapes the next character.
+CLOSED_STRINGS = re.compile(r'(?:[^"]|"(?:[^"\\]|\\.)*")*')
 
 
 def read_raw(path):
@@ -89,6 +118,11 @@ class Reach:
 
 
 @dataclass(frozen=True)
+class Symmetry:
+    operator: str
+
+
+@dataclass(frozen=True)
 class Run:
     label: str
     bindings: tuple[tuple[str, str], ...]
@@ -103,20 +137,74 @@ class Malformed:
     message: str
 
 
-def _parse_run(label, constants):
+@dataclass(frozen=True)
+class Rejected:
+    """A matrix line whose name or value could change the cfg beyond itself."""
+    line: int
+    message: str
+
+
+class MatrixError(ValueError):
+    """A matrix holds lines that could change the cfg beyond themselves; each problem names its file and line."""
+
+    def __init__(self, problems):
+        super().__init__("\n".join(problems))
+        self.problems = tuple(problems)
+
+
+def name_problem(name):
+    """Return why a name cannot go into a cfg statement, or None for a TLA+ identifier that no engine reads as a keyword."""
+    if not IDENTIFIER.fullmatch(name):
+        return "is not a TLA+ identifier"
+    if name in CFG_KEYWORDS:
+        return "is a cfg keyword"
+    if name in RESERVED_WORDS:
+        return "is a TLA+ reserved word"
+    return None
+
+
+def value_problem(value):
+    """Return why a constant's value could end early and start a cfg statement or hide the ones after it, or None.
+
+    A keyword counts even inside a string, so the check does not depend on how each engine reads strings.
+    """
+    keyword = next((word for word in WORD.findall(value) if word in CFG_KEYWORDS), None)
+    if keyword:
+        return f"holds the cfg keyword {keyword}"
+    opener = next((opener for opener in COMMENT_OPENERS if opener in value), None)
+    if opener:
+        return f"holds the comment opener {opener}"
+    if not CLOSED_STRINGS.fullmatch(value):
+        return "opens a string that it does not close"
+    return None
+
+
+def _binding_problem(label, name, value):
+    problem = name_problem(name)
+    if problem:
+        return f"constant name '{name}' in run '{label}' {problem}"
+    problem = value_problem(value)
+    if problem:
+        return f"constant '{name}={value}' in run '{label}' {problem}"
+    return None
+
+
+def _parse_run(number, label, constants):
     bindings = []
     for token in constants.split():
         name, _, value = token.partition("=")
         if not name or not value:
-            return Malformed(f"malformed constant {token!r} in run {label!r}: expected Name=Value")
+            yield Malformed(f"malformed constant {token!r} in run {label!r}: expected Name=Value")
+            return
         bindings.append((name, value))
-    return Run(label, tuple(bindings))
+    problems = [_binding_problem(label, name, value) for name, value in bindings]
+    yield from [Rejected(number, problem) for problem in problems if problem] or [Run(label, tuple(bindings))]
 
 
 def _directives(lines):
-    """Yield each directive of a matrix in file order, with a Malformed in place of a line it rejects."""
+    """Yield each directive of a matrix in file order, with a Malformed or Rejected in place of a line it rejects."""
     seen_spec = False
-    for raw in lines:
+    for number, raw in enumerate(lines, 1):
         line = raw.split("#", 1)[0]
         if not line.strip():
             continue
@@ -132,7 +220,9 @@ def _directives(lines):
             elif kind not in CHECK_KINDS or not names.strip():
                 yield Malformed(f"malformed check '{rest}'")
             else:
-                yield Check(rest, kind, tuple(names.split()))
+                problems = [(name, name_problem(name)) for name in names.split()]
+                yield from ([Rejected(number, f"check name '{name}' {problem}") for name, problem in problems if problem]
+                            or [Check(rest, kind, tuple(names.split()))])
         elif keyword == "reach":
             match = REACH.fullmatch(rest)
             if not seen_spec:
@@ -140,7 +230,16 @@ def _directives(lines):
             elif not match:
                 yield Malformed(f"malformed reach '{rest}': expected reach <Operator> | <label-substring>")
             else:
-                yield Reach(match[1], match[2])
+                problem = name_problem(match[1])
+                yield Rejected(number, f"reach operator '{match[1]}' {problem}") if problem else Reach(match[1], match[2])
+        elif keyword == "symmetry":
+            if not seen_spec:
+                yield Malformed(f"symmetry '{rest}' before any spec line")
+            elif not rest:
+                yield Malformed("malformed symmetry '': expected symmetry <Operator>")
+            else:
+                problem = name_problem(rest)
+                yield Rejected(number, f"symmetry operator '{rest}' {problem}") if problem else Symmetry(rest)
         elif keyword == "run":
             label, bar, constants = rest.partition("|")
             if not bar:
@@ -148,7 +247,7 @@ def _directives(lines):
             elif not seen_spec:
                 yield Malformed(f"run '{label.rstrip()}' before any spec line")
             else:
-                yield _parse_run(label.rstrip(), constants)
+                yield from _parse_run(number, label.rstrip(), constants)
         else:
             yield Malformed(f"unknown directive: {line}")
 
@@ -199,6 +298,9 @@ class _Engine:
         self.limit, self.timeout_seconds = runner.parse_limit("TLC_TIMEOUT", timeout_raw, "run time limit", "sixty minutes")
         self.workers = os.environ.get("TLC_WORKERS") or "auto"
         self._warned_disk = False
+
+    def preflight(self):
+        """Check, before setup reports the engine ready, what its version probe cannot show; nothing by default."""
 
     def _run_watched(self, command, log, progress_label=""):
         if not self._warned_disk:
@@ -295,6 +397,16 @@ class Tlc(_Engine):
         got = self._jar_digest()
         if got != self.sha256:
             raise runner.Unavailable(f"UNAVAILABLE {self.jar} has sha256 {got}, want {self.sha256}")
+
+    def preflight(self):
+        """Check a one-state model, so that a sandbox that denies TLC its local port stops setup instead of the first model run."""
+        with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
+            directory = Path(work)
+            (directory / "Preflight.tla").write_text("---- MODULE Preflight ----\nVARIABLE x\nInit == x = 0\nNext == UNCHANGED x\n====\n", encoding="utf-8")
+            # run raises Unavailable when TLC cannot listen; any other outcome is left for the model runs to report.
+            # Setup reports free space after this, so the run's own low-space warning would repeat it.
+            self._warned_disk = True
+            self.run(directory, "Preflight", "INIT Init\nNEXT Next\n", reach=False, workers="1")
 
     def run(self, directory, module, config, reach, workers=None, progress_label=""):
         """Run TLC on module in directory with config; return (exit_status, log, timed_out)."""
@@ -439,6 +551,7 @@ class Task:
     checks: tuple = ()
     reach: Reach | None = None
     check_deadlock: bool = True
+    symmetry: str = ""
 
 
 class _Section:
@@ -449,7 +562,7 @@ class _Section:
         self.properties = set()
         self.reaches = set()
         self.tasks = []
-        checks, reaches, runs = [], [], []
+        checks, reaches, runs, symmetries = [], [], [], []
         for directive in directives:
             if isinstance(directive, Check):
                 checks.append(directive)
@@ -457,6 +570,8 @@ class _Section:
             elif isinstance(directive, Reach):
                 reaches.append(directive)
                 self.reaches.add(f"reach:{directive.operator}")
+            elif isinstance(directive, Symmetry):
+                symmetries.append(directive.operator)
             elif isinstance(directive, Run):
                 runs.append(directive)
                 self.tasks.append(Task(spec, directive, tuple(checks)))
@@ -468,21 +583,38 @@ class _Section:
                 self.tasks.append(Result(Outcome.NO_RUN, Path(spec).name.removesuffix(".tla"), operator=reach.operator, detail=reach.match))
             else:
                 self.tasks.append(Task(spec, run, reach=reach))
+        if not symmetries:
+            return
+        liveness = [check.line for check in checks if check.kind.startswith("PROPERT")]
+        if len(symmetries) > 1:
+            refusal = f"symmetry lines {', '.join(symmetries)} in one {spec} section, which runs without symmetry; give it one symmetry line"
+        elif liveness:
+            refusal = (f"symmetry {symmetries[0]} in the {spec} section, which checks {'; '.join(liveness)}: TLC can miss "
+                       "a liveness violation under symmetry, so the section runs without it; check the properties in a section without symmetry")
+        else:
+            self.tasks = [replace(task, symmetry=symmetries[0]) if isinstance(task, Task) else task for task in self.tasks]
+            return
+        self.tasks.insert(0, Result(Outcome.MALFORMED, detail=refusal))
 
 
 class MatrixPlan:
     """Compile a matrix once for execution, specification recording or mutation selection."""
 
     def __init__(self, path):
+        """Read the matrix at path; raise MatrixError naming each line it rejects, after reading every line."""
         self.path = Path(path)
         self._sections = []
-        spec, body = None, []
+        spec, body, rejected = None, [], []
         for directive in _directives(read_raw(self.path).split("\n")):
-            if isinstance(directive, Spec):
+            if isinstance(directive, Rejected):
+                rejected.append(f"{self.path}:{directive.line}: {directive.message}")
+            elif isinstance(directive, Spec):
                 self._sections.append(_Section(spec, body))
                 spec, body = directive.path, []
             else:
                 body.append(directive)
+        if rejected:
+            raise MatrixError(rejected)
         self._sections.append(_Section(spec, body))
 
     def __iter__(self):
@@ -533,8 +665,8 @@ class MutationPlan:
                 checks = tuple(Check(f"{check.kind} {detector}", check.kind, (detector,))
                                for check in task.checks if detector in check.names)
                 if checks:
-                    yield Task(self._spec.name, task.run, checks,
-                               check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks))
+                    yield replace(task, spec=self._spec.name, checks=checks,
+                                  check_deadlock=not any(check.kind.startswith("PROPERT") for check in checks))
 
     def selected(self, detector, only):
         """Return the tasks that check a mutation naming detector and only; raise ValueError when none can."""
@@ -642,6 +774,8 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
                 dest.write_bytes(module.read_bytes())
         constants = "".join(f"  {name} = {value}\n" for name, value in run.bindings)
         config = f"CONSTANTS\n{constants}SPECIFICATION Spec\n"
+        if task.symmetry:
+            config += f"SYMMETRY {task.symmetry}\n"
         if not task.check_deadlock:
             config += "CHECK_DEADLOCK FALSE\n"
         engine_name = getattr(checker, "name", "TLC")
@@ -791,7 +925,9 @@ def validate_report_path(raw: str) -> Path | None:
 
 def main():
     if sys.argv[1:] == ["ready"]:
-        print(engine().ready_line)
+        checker = engine()
+        checker.preflight()
+        print(checker.ready_line)
         storage.report()
         return 0
     if not 2 <= len(sys.argv) <= 3:
@@ -801,13 +937,18 @@ def main():
     if not Path(matrix).is_file():
         print(f"FAIL {matrix} does not exist")
         return 1
+    try:
+        plan = MatrixPlan(matrix)
+    except MatrixError as error:
+        print("\n".join(f"FAIL {problem}" for problem in error.problems))
+        return 2
     checker = engine()
     report_path = validate_report_path(os.environ.get("TLC_HTML_REPORT", ""))
     with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
         print(f"ENGINE {checker.label}", flush=True)
         matrix_runner = Runner(checker, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result)), flush=True), Path(work),
                                keep_results=report_path is not None)
-        for task in MatrixPlan(matrix):
+        for task in plan:
             matrix_runner.check(task)
     if matrix_runner.runs_total == 0:
         matching = f"matching '{only}' " if only else ""

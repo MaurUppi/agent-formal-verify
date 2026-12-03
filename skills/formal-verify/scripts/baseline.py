@@ -10,8 +10,9 @@ change, and so is an added item whose kind narrows what is checked.
   .statements  Lean. The toolchain, and each declaration's kind, type hash and value hash.
                Added declarations are allowed.
   .matrix      TLA+. Each run's effective checks and each reach check's selected inputs,
+               the symmetry of each run and reach check, where an added one is a change,
                and the normalized definitions of Spec,
-               of each operator a check or reach line names, and of the operators those
+               of each operator a check, reach or symmetry line names, and of the operators those
                reference through local EXTENDS. Local INSTANCE substitutions retain their whole module tree.
   .rs          Kani. Each qualified harness name with its #[kani::should_panic] and
                #[kani::unwind(...)] attributes and the #[cfg(...)] attributes other
@@ -267,15 +268,18 @@ def tla_surface(path):
         specs.setdefault(spec, set())
     for task in tasks:
         if task.reach:
-            surface.add(f"reach {task.spec} {task.reach.operator} | {collapse(task.reach.match)}",
-                        {"run": collapse(task.run.label), "constants": task.run.constants})
+            item = surface.add(f"reach {task.spec} {task.reach.operator} | {collapse(task.reach.match)}",
+                               {"run": collapse(task.run.label), "constants": task.run.constants})
             specs[task.spec].add(task.reach.operator)
         else:
-            run = surface.add(f"run {task.spec} {collapse(task.run.label)}", task.run.constants)
+            item = surface.add(f"run {task.spec} {collapse(task.run.label)}", task.run.constants)
             for check in task.checks:
                 for name in check.names:
-                    surface.add(f"check {task.spec} {check.kind} {name} | [{run}]")
+                    surface.add(f"check {task.spec} {check.kind} {name} | [{item}]")
                 specs[task.spec].update(check.names)
+        if task.symmetry:
+            surface.add(f"symmetry {task.spec} {task.symmetry} | [{item}]")
+            specs[task.spec].add(task.symmetry)
     for spec, operators in specs.items():
         source = path.parent / spec
         if not source.is_file():
@@ -317,7 +321,8 @@ class TlaKind:
             lines.append("  previous baseline did not track imported modules; review and record this matrix again")
         if "TLA+ layout version" not in old:
             lines.append("  previous baseline did not preserve TLA+ layout; review and record this matrix again")
-        return lines + differences(old, new, ()), []
+        # Symmetry merges states, so an added symmetry line narrows what a run checks.
+        return lines + differences(old, new, ("symmetry",)), []
 
     def valid(self, entry):
         return True

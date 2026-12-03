@@ -45,7 +45,9 @@ prints a FAIL line for each malformed mutation, and names the lines where
 - text that occurs more than once starts.
 
 Usage: mutate.py <Name.mutations>
-  The environment settings of tlc-matrix.sh apply to TLA+ mutations.
+  The environment settings of tlc-matrix.sh apply to TLA+ mutations. A matrix
+  line that tlc-matrix.sh rejects with status 2 stops this runner with status 2
+  before TLC runs.
 """
 import signal
 
@@ -240,6 +242,9 @@ def tla_runner(spec, mutations, run):
         stop(f"{matrix} is missing; mutations use its checks and runs")
     try:
         plan = tlc.MatrixPlan(matrix).mutations_for(spec)
+    except tlc.MatrixError as error:
+        print("\n".join(f"FAIL {problem}" for problem in error.problems))
+        sys.exit(2)
     except ValueError as error:
         stop(str(error))
     for mutation in mutations:

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { assertProcessStopped, command, disconnectProgress, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
@@ -66,7 +66,7 @@ test("TLC verification reports a supplied JAR that does not exist", () => {
   includes(result.stdout, "does not exist");
 });
 
-test("TLC that cannot listen on a local port is unavailable to the matrix and mutation runners", () => {
+test("TLC that cannot listen on a local port is unavailable to setup and to the matrix and mutation runners", () => {
   const dir = fixture();
   writeFileSync(join(dir, "tools.jar"), "user supplied");
   writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
@@ -89,7 +89,27 @@ test("TLC that cannot listen on a local port is unavailable to the matrix and mu
     assert.equal(result.status, 3, result.stdout + result.stderr);
     assert.equal(result.stdout, `ENGINE TLC 2.19 (custom JAR)\n${unavailable}\n`);
   }
-  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\n");
+  // Setup finds it with a one-state model, before the agent writes one, and removes that model.
+  const tmp = join(dir, "tmp");
+  const setup = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp });
+  assert.equal(setup.status, 3, setup.stdout + setup.stderr);
+  assert.equal(setup.stdout, `${unavailable}\n`);
+  assert.deepEqual(readdirSync(tmp), []);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\nrun\nrun\n");
+});
+
+test("TLC setup checks one model, warns of low space once and leaves nothing in TMPDIR", () => {
+  const dir = fixture();
+  const tmp = join(dir, "tmp");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const java = fakeTlc(dir, 'echo run >> "$TASK_TRACE"\necho "Model checking completed. No error has been found."');
+  const result = run(dir, "setup.sh", ["tla"], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TMPDIR: tmp, FORMAL_MIN_FREE_GIB: "999999" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.startsWith(`READY TLC ${join(dir, "tools.jar")}\n`), result.stdout);
+  includes(result.stdout, "\nWARN low free space");
+  excludes(result.stderr, "WARN");
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "run\n");
+  assert.deepEqual(readdirSync(tmp), []);
 });
 
 test("TLC setup reports a Java that does not run, and a JAR from which TLC does not start", () => {
@@ -710,7 +730,7 @@ test("an exhaustive reach search without a witness fails", () => {
 });
 
 test("reach parsing rejects missing spec, operator, separator, or label", () => {
-  for (const directive of ["reach Full | n=1", "spec a/One.tla\nreach Full", "spec a/One.tla\nreach Full |", "spec a/One.tla\nreach | n=1", "spec a/One.tla\nreach Full() | n=1"]) {
+  for (const directive of ["reach Full | n=1", "spec a/One.tla\nreach Full", "spec a/One.tla\nreach Full |", "spec a/One.tla\nreach | n=1"]) {
     const { matrix } = reachFixture([directive, "spec a/One.tla", "run n=1 | N=1"]);
     assert.equal(matrix().status, 1, directive);
   }
@@ -790,6 +810,152 @@ test("the matrix runner rejects empty or unsupported checks", () => {
     assert.equal(result.status, 1);
     includes(result.stdout, "malformed check");
   }
+});
+
+// Record each launch's SYMMETRY line, or none, and its check lines, then answer as reachJava does.
+const symmetryJava = [
+  'for last; do :; done',
+  'cfg="$(dirname "$last")/MC.cfg"',
+  '{ grep "^SYMMETRY" "$cfg" || echo none; grep -E "^(INVARIANT|PROPERT)" "$cfg"; echo END; } >> "$TASK_TRACE"',
+  reachJava,
+].join("\n");
+
+test("a symmetry line adds SYMMETRY to each run and reach check of its section, wherever it stands", () => {
+  const { dir, matrix } = reachFixture([
+    "spec a/One.tla", "run first | N=1", "reach Full | first", "symmetry Perms", "check INVARIANTS Small", "run second | N=2",
+    "spec b/Two.tla", "run third | N=3",
+  ], symmetryJava);
+  const result = matrix();
+  assert.equal(result.status, 0, result.stdout);
+  const calls = readFileSync(join(dir, "calls"), "utf8").split("END\n");
+  assert.deepEqual(calls.slice(0, 2), ["SYMMETRY Perms\n", "SYMMETRY Perms\nINVARIANTS Small\n"]);
+  assert.match(calls[2], /^SYMMETRY Perms\nINVARIANT Reach[a-f0-9]+Negated\n$/);
+  assert.deepEqual(calls.slice(3), ["none\n", ""]);
+});
+
+test("a section that checks a property refuses symmetry in either line order and runs without it", () => {
+  for (const lines of [
+    ["spec a/One.tla", "symmetry Perms", "check INVARIANTS Small", "check PROPERTIES Ends Live", "run n=1 | N=1"],
+    ["spec a/One.tla", "check INVARIANTS Small", "check PROPERTY Ends", "check PROPERTY Live", "run n=1 | N=1", "symmetry Perms"],
+  ]) {
+    const { dir, matrix } = matrixFixture(lines, symmetryJava);
+    const result = matrix();
+    assert.equal(result.status, 1, result.stdout);
+    const liveness = lines.filter(line => line.startsWith("check PROPERT")).map(line => line.slice(6)).join("; ");
+    assert.ok(result.stdout.startsWith(`ENGINE TLC 2.19 (custom JAR)\nFAIL symmetry Perms in the a/One.tla section, which checks ${liveness}: `
+      + "TLC can miss a liveness violation under symmetry, so the section runs without it; check the properties in a section without symmetry\n"
+      + "PASS One n=1"), result.stdout);
+    excludes(readFileSync(join(dir, "calls"), "utf8"), "SYMMETRY");
+    const record = join(dir, "baseline.json");
+    const baseline = run(dir, "baseline.py", ["record", record, join(dir, "checks.matrix")]);
+    assert.equal(baseline.status, 1, baseline.stdout);
+    includes(baseline.stdout, "FAIL symmetry Perms in the a/One.tla section");
+    assert.equal(existsSync(record), false);
+  }
+});
+
+test("the matrix runner fails a malformed, misplaced or repeated symmetry line and applies none", () => {
+  for (const [lines, diagnostic] of [
+    [["symmetry Perms", "spec a/One.tla"], "FAIL symmetry 'Perms' before any spec line\n"],
+    [["spec a/One.tla", "symmetry"], "FAIL malformed symmetry '': expected symmetry <Operator>\n"],
+    [["spec a/One.tla", "symmetry Perms", "symmetry Other"],
+      "FAIL symmetry lines Perms, Other in one a/One.tla section, which runs without symmetry; give it one symmetry line\n"],
+  ]) {
+    const { dir, matrix } = matrixFixture([...lines, "run n=1 | N=1"], symmetryJava);
+    const result = matrix();
+    assert.equal(result.status, 1, result.stdout);
+    includes(result.stdout, diagnostic);
+    assert.equal(readFileSync(join(dir, "calls"), "utf8"), "none\nEND\n");
+  }
+});
+
+// The fake engine records each run and passes it, so a line that reaches the cfg unchecked exits 0.
+const recordingPass = 'echo started >> "$TASK_TRACE"; echo "Model checking completed. No error has been found."; echo "4 distinct states found"';
+
+function engineEnv(dir, engineName) {
+  return engineName === "everystate"
+    ? { TLC_ENGINE: "everystate", EVERYSTATE: fakeEverystate(dir, recordingPass), JAVA: join(dir, "no-such-java") }
+    : { JAVA: fakeTlc(dir, recordingPass), TLC_JAR: join(dir, "tools.jar") };
+}
+
+// Each line can add a statement to the cfg that TLC or everystate reads, or hide the statements after it.
+const cfgInjections = [
+  ["check INVARIANTS Small PROPERTIES Bogus", "check name 'PROPERTIES' is a cfg keyword"],
+  ["check INVARIANTS TYPE", "check name 'TYPE' is a cfg keyword"],
+  ["check PROPERTIES TYPE_CONSTRAINT", "check name 'TYPE_CONSTRAINT' is a cfg keyword"],
+  ["check INVARIANTS _POSSIBLE", "check name '_POSSIBLE' is a cfg keyword"],
+  ["check INVARIANTS ENABLED", "check name 'ENABLED' is a TLA+ reserved word"],
+  ["check INVARIANTS Small(**)", "check name 'Small(**)' is not a TLA+ identifier"],
+  ["check INVARIANTS WF_vars", "check name 'WF_vars' is not a TLA+ identifier"],
+  ["reach PROPERTIES | n=1", "reach operator 'PROPERTIES' is a cfg keyword"],
+  ["reach Full() | n=1", "reach operator 'Full()' is not a TLA+ identifier"],
+  ["symmetry PROPERTIES", "symmetry operator 'PROPERTIES' is a cfg keyword"],
+  ["symmetry LET", "symmetry operator 'LET' is a TLA+ reserved word"],
+  ["symmetry Perms()", "symmetry operator 'Perms()' is not a TLA+ identifier"],
+  ["symmetry Perms PROPERTIES Live", "symmetry operator 'Perms PROPERTIES Live' is not a TLA+ identifier"],
+  ["run bad | N=1 FailAt={}PROPERTIES(**)Bogus", "constant 'FailAt={}PROPERTIES(**)Bogus' in run 'bad' holds the cfg keyword PROPERTIES"],
+  ['run bad | N=1 Tag="INVARIANT"', `constant 'Tag="INVARIANT"' in run 'bad' holds the cfg keyword INVARIANT`],
+  ["run bad | N=1 FailAt={}\\*", "constant 'FailAt={}\\*' in run 'bad' holds the comment opener \\*"],
+  ["run bad | N=1 FailAt=(*", "constant 'FailAt=(*' in run 'bad' holds the comment opener (*"],
+  ['run bad | N=1 Tag="a', `constant 'Tag="a' in run 'bad' opens a string that it does not close`],
+  ['run bad | N=1 Tag="#1"', `constant 'Tag="' in run 'bad' opens a string that it does not close`],
+  ["run bad | N=1 PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt={}",
+    "constant name 'PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt' in run 'bad' is not a TLA+ identifier"],
+  ["run bad | PROPERTIES=1", "constant name 'PROPERTIES' in run 'bad' is a cfg keyword"],
+];
+
+test("the matrix runner exits 2 before any run on a name or constant that could change the cfg, with either engine", () => {
+  for (const [line, problem] of cfgInjections) {
+    const { dir } = matrixFixture(["spec a/One.tla", line, "run n=1 | N=1"]);
+    const matrix = join(dir, "checks.matrix");
+    for (const engineName of ["tlc", "everystate"]) {
+      const result = run(dir, "tlc-matrix.sh", [matrix], engineEnv(dir, engineName));
+      assert.equal(result.status, 2, `${engineName}: ${line}\n${result.stdout}${result.stderr}`);
+      assert.equal(result.stdout, `FAIL ${matrix}:2: ${problem}\n`);
+      assert.equal(existsSync(join(dir, "calls")), false, `${engineName}: ${line}`);
+    }
+  }
+});
+
+test("mutate.py exits 2 and baseline.py fails on the issue's check line and run constant before TLC runs", () => {
+  const dir = realpathSync(fixture());
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\nStep == x' = x + 1\n====\n");
+  writeFileSync(join(dir, "One.matrix"), "spec One.tla\ncheck INVARIANTS Small PROPERTIES Bogus\nrun n=1 | N=1 FailAt={}PROPERTIES(**)Bogus\n");
+  writeFileSync(join(dir, "One.mutations"), "mutation skip\ndetects Small\n- x + 1\n+ x + 2\n");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const matrix = join(dir, "One.matrix");
+  const problems = [
+    `${matrix}:2: check name 'PROPERTIES' is a cfg keyword`,
+    `${matrix}:3: constant 'FailAt={}PROPERTIES(**)Bogus' in run 'n=1' holds the cfg keyword PROPERTIES`,
+  ];
+  for (const engineName of ["tlc", "everystate"]) {
+    const result = run(dir, "mutate.py", [join(dir, "One.mutations")], engineEnv(dir, engineName));
+    assert.equal(result.status, 2, `${engineName}\n${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, problems.map(problem => `FAIL ${problem}\n`).join(""));
+  }
+  const record = join(dir, "baseline.json");
+  const baseline = run(dir, "baseline.py", ["record", record, matrix]);
+  assert.equal(baseline.status, 1, baseline.stdout + baseline.stderr);
+  assert.equal(baseline.stdout, `FAIL baseline: ${problems.join("\n")}\n`);
+  assert.equal(existsSync(record), false);
+  assert.equal(existsSync(join(dir, "calls")), false);
+});
+
+test("names and constants that only contain a cfg keyword or a quote reach the cfg intact", () => {
+  const { dir, matrix } = matrixFixture([
+    "spec a/One.tla",
+    "check INVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv",
+    "run n=1 | N=1 Flag=TRUE Ids={NEXT_ID,Initial} Tag=\"a\\\"b\" Note=\"x(y)*z\" Mode=Mode",
+  ], [
+    'for last; do :; done',
+    'cat "$(dirname "$last")/MC.cfg" >> "$TASK_TRACE"',
+    'echo "Model checking completed. No error has been found."',
+  ].join("\n"));
+  const result = matrix();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(dir, "calls"), "utf8").trimEnd(),
+    'CONSTANTS\n  N = 1\n  Flag = TRUE\n  Ids = {NEXT_ID,Initial}\n  Tag = "a\\"b"\n  Note = "x(y)*z"\n  Mode = Mode\n'
+    + "SPECIFICATION Spec\nINVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv");
 });
 
 test("the matrix runner strips trailing spaces and tabs before | in run labels", () => {
@@ -1184,12 +1350,14 @@ test("everystate readiness checks version floor without requiring Java or tla2to
 
   const ok = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
-    EVERYSTATE: fakeEverystate(dir, "exit 0", "0.4.6"),
+    EVERYSTATE: fakeEverystate(dir, 'echo run >> "$TASK_TRACE"', "0.4.6"),
     JAVA: join(dir, "no-such-java"),
     TLC_CACHE: join(dir, "empty-cache"),
   });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   includes(ok.stdout, `READY everystate 0.4.6 ${join(dir, "bin", "everystate")}`);
+  // everystate opens no port, so its setup checks no model.
+  assert.equal(existsSync(join(dir, "calls")), false);
 
   const newer = run(dir, "setup.sh", ["tla"], {
     TLC_ENGINE: "everystate",
