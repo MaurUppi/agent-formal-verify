@@ -26,8 +26,10 @@ change, and so is an added item whose kind narrows what is checked.
                method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
                conditions cannot run code, and the whitespace that a reformat can change. A helper's record includes
                its attributes, qualifiers, parameters, return type and where clause as well as its body. An added
-               function or method there is a change, since it can shadow one that a glob import brings in. An added
-               harness is also reported if its name occurs in recorded code.
+               function or method there is a change, since it can shadow one that a glob import brings in. So is a
+               change to the rest of such a module, such as a use, a const or a macro call, recorded without its
+               functions or the contents of its modules as items in <module>, or items in crate for the file's root.
+               An added harness is also reported if its name occurs in recorded code.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
@@ -354,6 +356,8 @@ def kani_references(surface):
     for item, value in surface.items():
         if item.startswith("body "):
             code = re.sub(r"^fn\s+(?:r#)?\w+", "", value)
+        elif item.startswith("items in "):
+            code = value
         elif item.startswith(("assume ", "stub ", "cover ")):
             code = item.partition(" ")[2].rsplit(" in ", 1)[0]
         else:
@@ -485,12 +489,16 @@ def model_entry(kind, surface):
 
 
 def joined(surface, new, existing):
-    """Add the items that the entry existing records for the file new, which must not repeat an item of surface."""
+    """Add the items that the entry existing records for the file new, which must not repeat an item of surface, apart
+    from the other items of a Kani module, whose different texts are joined with existing's first."""
     if existing is None:
         return surface
-    if overlap := surface.keys() & existing["surface"].keys():
+    recorded = existing["surface"]
+    shared = surface.keys() & recorded.keys()
+    if overlap := {name for name in shared if not name.startswith("items in ")}:
         raise ValueError(f"{new} already records {', '.join(sorted(overlap))}")
-    return {**existing["surface"], **surface}
+    texts = {name: surface[name] if surface[name] == recorded[name] else normalized(f"{recorded[name]} {surface[name]}") for name in shared}
+    return {**recorded, **surface, **texts}
 
 
 def read_record(path, kinds):
@@ -551,9 +559,9 @@ def renamed(surface, old_module, new_module):
         if (item := KANI_KEY.fullmatch(name)) is None:
             raise ValueError(f"cannot rename the recorded item '{name}', which is not a Kani harness, assume, cover or stub")
         head, owner, duplicate = item.groups()
-        parts = owner.split("::")
+        parts = [] if owner == "crate" else owner.split("::")
         if parts[:len(old)] == old:
-            owner = "::".join(new + parts[len(old):])
+            owner = "::".join(new + parts[len(old):]) or "crate"
         result[f"{head}{owner}{duplicate or ''}"] = value
     if len(result) != len(surface):
         raise ValueError(f"renaming {old_module} to {new_module} merges recorded items")
