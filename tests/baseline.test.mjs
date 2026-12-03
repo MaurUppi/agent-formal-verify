@@ -1104,11 +1104,13 @@ const shadowedClaim = (item) => (files) => {
   rust("    fn inputs()", `${item}\n\n    fn inputs()`)(files);
 };
 
+const shadowedByUse = (files) => {
+  shadowedClaim("    use super::fake::claim;")(files);
+  writeFileSync(files.rust, `${readFileSync(files.rust, "utf8")}\nmod fake {\n    pub fn claim(_window: u16, _state: super::State) -> Option<super::State> {\n        None\n    }\n}\n`);
+};
+
 test("a use declaration added beside a Kani harness is changed, since it can shadow a production function", () => {
-  const shadowed = recordedThenEdited(null, "rust", (files) => {
-    shadowedClaim("    use super::fake::claim;")(files);
-    writeFileSync(files.rust, `${readFileSync(files.rust, "utf8")}\nmod fake {\n    pub fn claim(_window: u16, _state: super::State) -> Option<super::State> {\n        None\n    }\n}\n`);
-  });
+  const shadowed = recordedThenEdited(null, "rust", shadowedByUse);
   assertChanged(shadowed, "rust", "  changed items in proofs", "    old: use super::*;", "    new: use super::*;use super::fake::claim;");
 });
 
@@ -1174,13 +1176,37 @@ test("a harness at the root records each module's other items apart, even when a
   assert.deepEqual([surface["items in crate"], surface["items in m"]], ["mod m{}", "use super::*;"]);
 });
 
-test("a record without the other items beside its harnesses compares as before", () => {
+const unrecordedItems = "  previous baseline did not record items in proofs; review its uses, consts and macro calls against the original revision and record this file again";
+
+test("a record without the other items beside its harnesses is changed once, and unchanged after it is recorded again", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   rewriteStatements(files.record, (record) => {
     delete record.models[files.rust].surface["items in proofs"];
   });
+  // The record holds no items to compare the added use with, so only the line asking for a new record shows it.
+  shadowedByUse(files);
+  const { result, out } = compared(files);
+  assert.equal(result.status, 1);
+  assert.deepEqual(out, [`CHANGED ${files.rust}`, unrecordedItems, "SUMMARY 0 unchanged, 1 changed"]);
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   assertUnchanged(compared(files), "rust");
+});
+
+test("a record without the other items beside its harnesses, moved onto a recorded file, is changed", () => {
+  const files = models();
+  const old = join(files.dir, "verify/lib.rs");
+  mkdirSync(join(files.dir, "verify"));
+  const extra = "    #[kani::proof]\n    fn extra() {}\n";
+  writeFileSync(old, `#[cfg(kani)]\nmod proofs {\n${extra}}\n`);
+  assert.equal(baseline(files.dir, "record", files.record, files.rust, old).status, 0);
+  rewriteStatements(files.record, (record) => {
+    delete record.models[old].surface["items in proofs"];
+  });
+  edit(files.rust, "    fn inputs()", `${extra}\n    fn inputs()`);
+  rmSync(old);
+  assert.equal(baseline(files.dir, "move", files.record, old, files.rust).status, 0);
+  assertChanged(compared(files), "rust", unrecordedItems);
 });
 
 test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
