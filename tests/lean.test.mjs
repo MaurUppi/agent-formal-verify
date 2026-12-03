@@ -132,7 +132,7 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
     '[ "$7" = printenv ] && { echo "info: [root]: lakefile.lean and lakefile.toml are both present; using lakefile.lean" >&2; echo "$LEAN_PATH"; exit 0; }',
     'if [[ "$8" == */lean-replay.lean ]]; then echo replay >> "$TASK_TRACE"; sed "s/^/replaying /" "$AFV_REPLAY_MODULES"; [ -z "$TASK_REPLAY" ] || { echo "$TASK_REPLAY"; exit 1; }; exit 0; fi',
     // A native build of the analysis runs in lake env as a program of its own.
-    'if [[ "$7" == */lean-analysis-* ]]; then exec "${@:7}"; fi',
+    'if [[ "$6" == env && "$7" == */lean-analysis-* ]]; then exec "${@:7}"; fi',
     'if [[ "$9" == */lean-analysis.lean && "${10}" == audit ]]; then echo audit >> "$TASK_TRACE"; sed "s/^/module /" "${@: -1}"; printf "%s\\n" "$TASK_AUDIT"; exit 0; fi',
     'shift 6; printf "%s\\n" "$@" > "$TASK_BUILT"',
     `[ ${status} -ne 0 ] || for target; do target=\${target#"$TASK_PROJECT/"}; echo "$TASK_PROJECT/.lake/build/lib/lean/\${target%.lean:olean}.olean"; done`,
@@ -242,7 +242,7 @@ test("the Lean checker replays the built modules through the kernel when the pin
 function nativeToolchain(dir) {
   const toolchain = join(dir, "toolchain");
   mkdirSync(join(toolchain, "bin"), { recursive: true });
-  command(toolchain, "lean", 'echo "lean $*" >> "$TASK_TRACE"; [ "$2" = -c ] && cp "$4" "$3"');
+  command(toolchain, "lean", 'echo "lean $*" >> "$TASK_TRACE"; [ "$1" = --stdin ] && [ "$2" = -c ] && tee "$TASK_TRACE.source" > "$3"');
   // leanc compiles C, then links the program.
   command(toolchain, "leanc", [
     'echo "leanc $1" >> "$TASK_TRACE"',
@@ -295,7 +295,7 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
     assert.equal(result.stderr, source.stderr);
   }
   const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  assert.equal(calls.filter((line) => line.startsWith("lean --root=")).length, 1);
+  assert.equal(calls.filter((line) => line.startsWith("lean --stdin ")).length, 1);
   assert.deepEqual(calls.filter((line) => line.startsWith("leanc ")), ["leanc -c", "leanc -o"]);
   assert.deepEqual(calls.filter((line) => line === "native" || line === "audit"), ["native", "native"]);
   assert.equal(existsSync(stale), false);
@@ -317,6 +317,31 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
   assert.deepEqual(readdirSync(cache), []);
 });
 
+test("a project-local analysis cache leaves the whole project's Lake targets unchanged", () => {
+  const { dir, project, check } = leanFixture("lake-search.log");
+  const cache = join(project, ".cache");
+  const extra = { TASK_PREFIX: nativeToolchain(dir), LEAN_ANALYSIS_CACHE: cache };
+  const targets = () => readFileSync(join(dir, "built"), "utf8").trimEnd().split("\n");
+  const expected = targets();
+  for (let pass = 0; pass < 2; pass++) {
+    const result = check(undefined, undefined, extra);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(targets(), expected);
+  }
+  const [build] = readdirSync(cache);
+  assert.deepEqual(readdirSync(join(cache, build)).sort(), [".agent-formal-verify-analysis", "lean-analysis"]);
+  assert.deepEqual(readFileSync(join(dir, "calls.source")), readFileSync(join(scripts, "lean-analysis.lean")));
+
+  // Even a cache-shaped directory can contain a real model with the old helper's name.
+  const lookalike = join(cache, "lean-analysis-0123456789abcdef");
+  mkdirSync(lookalike);
+  const model = join(lookalike, "LeanAnalysis.lean");
+  writeFileSync(model, "theorem genuine_model : True := trivial\n");
+  const checked = check(undefined, undefined, extra);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.deepEqual(targets(), [...expected, model + ":olean"].sort());
+});
+
 test("the Lean checker rebuilds the analysis when the toolchain's libraries or .olean files change and its lean does not", () => {
   const { dir, check, result: source } = leanFixture("lake-search.log");
   const toolchain = nativeToolchain(dir);
@@ -326,7 +351,7 @@ test("the Lean checker rebuilds the analysis when the toolchain's libraries or .
   for (const name of ["libLean.a", "Init.olean", "Lean/Elab.olean", "Lean/Elab.ilean"]) writeFileSync(join(library, name), "1");
   const extra = { TASK_PREFIX: toolchain, LEAN_ANALYSIS_CACHE: join(dir, "cache") };
   writeFileSync(join(dir, "calls"), "");
-  const builds = () => readFileSync(join(dir, "calls"), "utf8").split("\n").filter((line) => line.startsWith("lean --root=")).length;
+  const builds = () => readFileSync(join(dir, "calls"), "utf8").split("\n").filter((line) => line.startsWith("lean --stdin ")).length;
   const counts = [];
   // Each change grows or adds a file, so it shows in the size even where the clock does not move between writes.
   for (const change of [
