@@ -27,7 +27,8 @@ symmetry operator or constant name that is not a TLA+ identifier or is a TLA+
 reserved word; a check name, symmetry operator or constant name that is a cfg
 keyword; and a constant value that holds a comment opener, a string that it does
 not close, or a cfg keyword outside a string that is not the whole value or a
-whole set element.
+whole set element. So does a constant value with a backslash inside a string,
+which TLC and everystate read differently.
 
 Usage: tlc-matrix.sh <matrix-file> [label-substring]
   TLC_ENGINE=<name>  TLA+ engine: tlc (default) or everystate
@@ -172,7 +173,8 @@ def name_problem(name):
 
 
 def value_problem(value):
-    """Return why a constant's value could end early and start a cfg statement or hide the ones after it, or None.
+    """Return why a constant's value could end early and start a cfg statement, hide the ones after it, or give
+    TLC and everystate different models, or None.
 
     TLC 1.7.4 and everystate 0.4.6 read a closed string as one token, and a cfg keyword that is the whole value or
     a whole set element as a model value, so a keyword counts only in any other place.
@@ -190,6 +192,9 @@ def value_problem(value):
         return f"holds the comment opener {opener}"
     if not CLOSED_STRINGS.fullmatch(value):
         return "opens a string that it does not close"
+    # TLC 1.7.4 keeps a string's backslash and the character after it, and everystate 0.4.6 reads the pair as one escape.
+    if any(token.startswith('"') and "\\" in token for token in tokens):
+        return "holds a backslash inside a string, which TLC and everystate read differently"
     return None
 
 
