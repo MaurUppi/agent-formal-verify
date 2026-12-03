@@ -21,9 +21,11 @@ Matrix file, one directive per line (# starts a comment):
 A malformed directive prints a FAIL line and the runner goes on to the next.
 A line that could change the cfg beyond itself stops the runner before any run
 with a FAIL <matrix>:<line>: line for each and status 2: a check name, reach or
-symmetry operator or constant name that is not a TLA+ identifier, or is a cfg keyword or
-TLA+ reserved word, and a constant value that holds a cfg keyword (even inside a
-string), a comment opener or a string that it does not close.
+symmetry operator or constant name that is not a TLA+ identifier or is a TLA+
+reserved word; a check name, symmetry operator or constant name that is a cfg
+keyword; and a constant value that holds a comment opener, a string that it does
+not close, or a cfg keyword outside a string that is not the whole value or a
+whole set element.
 
 Usage: tlc-matrix.sh <matrix-file> [label-substring]
   TLC_ENGINE=<name>  TLA+ engine: tlc (default) or everystate
@@ -87,7 +89,8 @@ RESERVED_WORDS = frozenset({
     "UNION", "USE", "VARIABLE", "VARIABLES", "WITH", "WITNESS",
 })
 IDENTIFIER = re.compile(r"(?!WF_|SF_)[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*")
-WORD = re.compile(r"[A-Za-z0-9_]+")
+# A constant's value split as both engines' cfg readers split it here: a closed string, a word, or one other character.
+VALUE_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[A-Za-z0-9_]+|.', re.DOTALL)
 COMMENT_OPENERS = ("(*", "\\*")
 # Text whose every double quote opens a string that a later quote closes, where a backslash escapes the next character.
 CLOSED_STRINGS = re.compile(r'(?:[^"]|"(?:[^"\\]|\\.)*")*')
@@ -152,25 +155,34 @@ class MatrixError(ValueError):
         self.problems = tuple(problems)
 
 
-def name_problem(name):
-    """Return why a name cannot go into a cfg statement, or None for a TLA+ identifier that no engine reads as a keyword."""
+def operator_problem(name):
+    """Return why a name cannot name a TLA+ operator, or None."""
     if not IDENTIFIER.fullmatch(name):
         return "is not a TLA+ identifier"
-    if name in CFG_KEYWORDS:
-        return "is a cfg keyword"
     if name in RESERVED_WORDS:
         return "is a TLA+ reserved word"
     return None
 
 
+def name_problem(name):
+    """Return why a name cannot go into a cfg statement, or None for a TLA+ identifier that no engine reads as a keyword."""
+    return "is a cfg keyword" if name in CFG_KEYWORDS else operator_problem(name)
+
+
 def value_problem(value):
     """Return why a constant's value could end early and start a cfg statement or hide the ones after it, or None.
 
-    A keyword counts even inside a string, so the check does not depend on how each engine reads strings.
+    TLC 1.7.4 and everystate 0.4.6 read a closed string as one token, and a cfg keyword that is the whole value or
+    a whole set element as a model value, so a keyword counts only in any other place.
     """
-    keyword = next((word for word in WORD.findall(value) if word in CFG_KEYWORDS), None)
-    if keyword:
-        return f"holds the cfg keyword {keyword}"
+    tokens = ["", *VALUE_TOKEN.findall(value), ""]
+    depth = 0
+    for before, token, after in zip(tokens, tokens[1:], tokens[2:]):
+        depth += (token == "{") - (token == "}")
+        whole = before == after == ""
+        element = depth > 0 and before in ("{", ",") and after in (",", "}")
+        if token in CFG_KEYWORDS and not (whole or element):
+            return f"holds the cfg keyword {token} outside a whole value or set element"
     opener = next((opener for opener in COMMENT_OPENERS if opener in value), None)
     if opener:
         return f"holds the comment opener {opener}"
@@ -230,7 +242,8 @@ def _directives(lines):
             elif not match:
                 yield Malformed(f"malformed reach '{rest}': expected reach <Operator> | <label-substring>")
             else:
-                problem = name_problem(match[1])
+                # The reach check names its operator in a wrapper module, not in the cfg.
+                problem = operator_problem(match[1])
                 yield Rejected(number, f"reach operator '{match[1]}' {problem}") if problem else Reach(match[1], match[2])
         elif keyword == "symmetry":
             if not seen_spec:
