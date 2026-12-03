@@ -887,14 +887,21 @@ const cfgInjections = [
   ["check INVARIANTS ENABLED", "check name 'ENABLED' is a TLA+ reserved word"],
   ["check INVARIANTS Small(**)", "check name 'Small(**)' is not a TLA+ identifier"],
   ["check INVARIANTS WF_vars", "check name 'WF_vars' is not a TLA+ identifier"],
-  ["reach PROPERTIES | n=1", "reach operator 'PROPERTIES' is a cfg keyword"],
+  ["reach CONSTANTS | n=1", "reach operator 'CONSTANTS' is a TLA+ reserved word"],
   ["reach Full() | n=1", "reach operator 'Full()' is not a TLA+ identifier"],
   ["symmetry PROPERTIES", "symmetry operator 'PROPERTIES' is a cfg keyword"],
   ["symmetry LET", "symmetry operator 'LET' is a TLA+ reserved word"],
   ["symmetry Perms()", "symmetry operator 'Perms()' is not a TLA+ identifier"],
   ["symmetry Perms PROPERTIES Live", "symmetry operator 'Perms PROPERTIES Live' is not a TLA+ identifier"],
-  ["run bad | N=1 FailAt={}PROPERTIES(**)Bogus", "constant 'FailAt={}PROPERTIES(**)Bogus' in run 'bad' holds the cfg keyword PROPERTIES"],
-  ['run bad | N=1 Tag="INVARIANT"', `constant 'Tag="INVARIANT"' in run 'bad' holds the cfg keyword INVARIANT`],
+  ["run bad | N=1 FailAt={}PROPERTIES(**)Bogus",
+    "constant 'FailAt={}PROPERTIES(**)Bogus' in run 'bad' holds the cfg keyword PROPERTIES outside a whole value or set element"],
+  // TLC 1.7.4 and everystate 0.4.6 both pass this run, reading CONSTANT as the start of a second CONSTANTS statement.
+  ["run bad | N=1 FailAt={}CONSTANT", "constant 'FailAt={}CONSTANT' in run 'bad' holds the cfg keyword CONSTANT outside a whole value or set element"],
+  ["run bad | N=1 Mode=x,INIT", "constant 'Mode=x,INIT' in run 'bad' holds the cfg keyword INIT outside a whole value or set element"],
+  ["run bad | N=1 Mode=INIT}", "constant 'Mode=INIT}' in run 'bad' holds the cfg keyword INIT outside a whole value or set element"],
+  ["run bad | N=1 Mode={INIT", "constant 'Mode={INIT' in run 'bad' holds the cfg keyword INIT outside a whole value or set element"],
+  ['run bad | N=1 Tag="x"CONSTANT', `constant 'Tag="x"CONSTANT' in run 'bad' holds the cfg keyword CONSTANT outside a whole value or set element`],
+  ['run bad | N=1 Mode={"a"INIT}', `constant 'Mode={"a"INIT}' in run 'bad' holds the cfg keyword INIT outside a whole value or set element`],
   ["run bad | N=1 FailAt={}\\*", "constant 'FailAt={}\\*' in run 'bad' holds the comment opener \\*"],
   ["run bad | N=1 FailAt=(*", "constant 'FailAt=(*' in run 'bad' holds the comment opener (*"],
   ['run bad | N=1 Tag="a', `constant 'Tag="a' in run 'bad' opens a string that it does not close`],
@@ -926,7 +933,7 @@ test("mutate.py exits 2 and baseline.py fails on the issue's check line and run 
   const matrix = join(dir, "One.matrix");
   const problems = [
     `${matrix}:2: check name 'PROPERTIES' is a cfg keyword`,
-    `${matrix}:3: constant 'FailAt={}PROPERTIES(**)Bogus' in run 'n=1' holds the cfg keyword PROPERTIES`,
+    `${matrix}:3: constant 'FailAt={}PROPERTIES(**)Bogus' in run 'n=1' holds the cfg keyword PROPERTIES outside a whole value or set element`,
   ];
   for (const engineName of ["tlc", "everystate"]) {
     const result = run(dir, "mutate.py", [join(dir, "One.mutations")], engineEnv(dir, engineName));
@@ -956,6 +963,21 @@ test("names and constants that only contain a cfg keyword or a quote reach the c
   assert.equal(readFileSync(join(dir, "calls"), "utf8").trimEnd(),
     'CONSTANTS\n  N = 1\n  Flag = TRUE\n  Ids = {NEXT_ID,Initial}\n  Tag = "a\\"b"\n  Note = "x(y)*z"\n  Mode = Mode\n'
     + "SPECIFICATION Spec\nINVARIANTS TypeOK INITIAL NextReturns Inv_TYPE 1Inv");
+});
+
+test("a cfg keyword as a whole value, a whole set element or in a string, and a reach operator named like one, reach the engine", () => {
+  const { dir, matrix } = reachFixture([
+    "spec a/One.tla",
+    "reach INIT | n=1",
+    'run n=1 | N=1 Mode=INIT Kinds={TYPE,{VIEW},CONSTANTS} Tag="INVARIANT" Note="a\\"PROPERTIES"',
+  ], 'for last; do :; done\ncat "$(dirname "$last")/MC.cfg" "$last" >> "$TASK_TRACE"\n' + reachJava);
+  const result = matrix();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, "PASS One n=1 4 distinct states found\n");
+  includes(result.stdout, "PASS One reach INIT n=1: shortest trace 2 states (1 transitions)\n");
+  const calls = readFileSync(join(dir, "calls"), "utf8");
+  includes(calls, 'CONSTANTS\n  N = 1\n  Mode = INIT\n  Kinds = {TYPE,{VIEW},CONSTANTS}\n  Tag = "INVARIANT"\n  Note = "a\\"PROPERTIES"\nSPECIFICATION Spec\n');
+  assert.match(calls, /^Reach[a-f0-9]+Negated == ~INIT$/m);
 });
 
 test("the matrix runner strips trailing spaces and tabs before | in run labels", () => {
