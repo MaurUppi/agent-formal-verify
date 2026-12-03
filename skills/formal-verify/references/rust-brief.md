@@ -46,9 +46,8 @@ to the code you read.
 
 ## Moving a harness
 
-A harness that an earlier run wrote in a crate of its own can mutate only that
-crate's files, so none of its mutations reach the production code. Move it into
-the production file that defines the functions it calls:
+Move a harness that an earlier run wrote in a crate of its own into the
+production file that defines the functions it calls:
 
 1. Move its helpers and harnesses into the `#[cfg(kani)] mod proofs` at the
    end of the production file, creating the module if the file has none, and
@@ -86,7 +85,7 @@ Use `kani::any()` for inputs and `kani::assume` for caller constraints. Record
 integer widths, input bounds and each assumption beside the harness. If a callee
 needs a stub or a function contract, name that assumption in the header comment.
 Put `#[kani::unwind(N)]` on every harness, above its real loop bounds. The checker
-requires this explicit bound and passes it to Kani. A failed unwinding assertion
+requires this explicit bound. A failed unwinding assertion
 means the bound is too low and fails the check. Discovery and verification both
 enable `-Z stubbing`, so documented `#[kani::stub]` attributes work in either step.
 The checker rejects a harness marked `#[kani::should_panic]` when it would verify
@@ -103,12 +102,11 @@ Add `kani::cover!` witnesses for the boundary or blocking states each property
 depends on, such as a full window or an empty queue. The checker rejects
 unsatisfiable, unreachable and undetermined covers, even when Kani exits
 successfully. Ordinary unreachable assertions are allowed because they describe
-impossible panic branches. Every passing harness must have at least one
-`Satisfied` cover after its assumptions. Successful assertions alone do not
+impossible panic branches. Every passing harness, an existing coverless one
+included, needs a `Satisfied` cover after its assumptions. Successful assertions alone do not
 establish reachability: Kani also labels compiler safety checks as assertions,
 and one before contradictory assumptions can pass while the property is
-unreachable. Existing coverless harnesses must add an explicit boundary
-witness. Every cover must have status `Satisfied`.
+unreachable.
 
 ## Check
 
@@ -121,11 +119,9 @@ python3 <skill-dir>/scripts/mutate.py /absolute/path/to/crate/src/Name.mutations
 
 Append fully qualified harness names to check only those properties. The helper
 prints one verdict per harness with the unwind bound and number of checks. It
-requires a complete Kani 0.68.0 bundle and Python 3.9 or later. It checks and invokes the
-bundle's driver directly, without invoking the auto-installing Cargo wrapper.
-A registered Cargo installer is not required after setup. Relative `KANI_HOME`
-paths resolve against the caller's directory before any temporary work begins.
-The helper installs no Kani runtime. `UNAVAILABLE` means not checked; follow the
+requires a complete Kani 0.68.0 bundle and Python 3.9 or later. It runs the
+bundle's driver directly, so it needs no registered Cargo installer and installs
+no Kani runtime. A relative `KANI_HOME` resolves against the caller's directory. `UNAVAILABLE` means not checked; follow the
 printed remedy before making any claim about the code. A compilation
 error, missing harness or incomplete verifier report fails.
 
@@ -137,14 +133,11 @@ production crate, and report the target as not checked by Kani. A harness in a
 separate crate that copies the function checks the copy, not the production
 code, so report it as a model and name the copied source and commit.
 
-Put `<Name>.mutations` beside the production file `<Name>.rs`. Write each as a
-`mutation <label>` line, one `detects <fully-qualified-harness>` line, `-`
+Write each mutation in `<Name>.mutations` as a `mutation <label>` line, one `detects <fully-qualified-harness>` line, `-`
 lines quoting consecutive lines of `<Name>.rs` that occur once in it, and `+`
-lines replacing them. The mutation runner uses
-the bundled Cargo to find the crate's workspace and local dependencies, copies
-them to temporary storage with their relative paths intact, and checks the
-copied manifest from the original crate directory so Cargo retains configuration
-and relative paths to external files. Each selected harness must first pass on
+lines replacing them. The mutation runner checks a
+temporary copy of the crate's workspace and local dependencies from the original
+crate directory, so Cargo keeps its configuration and relative paths. Each selected harness must first pass on
 the unmutated source; a compiler error or inconclusive check never counts as
 detection. Every harness declared in the adjacent Rust file needs a mutation.
 An explicit property failure or a lost cover witness can detect a mutation;
@@ -153,9 +146,8 @@ An explicit `detects` may also name a harness in another file; unrelated
 harnesses in other files do not contribute to this file’s coverage requirement.
 
 Direct checks and discovery run from the crate directory so Cargo reads crate
-and ancestor configuration. Discovery uses code generation metadata in an
-isolated target directory and does not write a `kani-list.json` into the source
-tree. Cargo may create or update its normal lockfile.
+and ancestor configuration. Discovery writes no `kani-list.json` into the
+source tree. Cargo may create or update its normal lockfile.
 
 For each fix commit in your row whose fixed code is in the file beside the
 mutations file, add a mutation that restores the code before the fix, with the
