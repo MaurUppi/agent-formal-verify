@@ -154,10 +154,11 @@ detects Counted
 MUTATIONS
 for symmetry in "" "symmetry Perms"; do
   states=$([ -n "$symmetry" ] && echo 4 || echo 8)
+  under=${symmetry:+ under symmetry Perms}
   printf 'spec Tokens.tla\n%s\ncheck INVARIANT Counted\nreach AllDone | three\nrun three | Procs={p1,p2,p3}\n' "$symmetry" > "$work/Tokens.matrix"
   bash "$scripts/tlc-matrix.sh" "$work/Tokens.matrix" | tee "$work/tokens.out"
-  grep -q "^PASS Tokens three $states distinct states found$" "$work/tokens.out"
-  grep -q "^PASS Tokens reach AllDone three: shortest trace 4 states (3 transitions)$" "$work/tokens.out"
+  grep -q "^PASS Tokens three $states distinct states found$under$" "$work/tokens.out"
+  grep -q "^PASS Tokens reach AllDone three$under: shortest trace 4 states (3 transitions)$" "$work/tokens.out"
   python3 "$scripts/mutate.py" "$work/Tokens.mutations" | tee "$work/tokens.out"
-  grep -q "^DETECTED count a finish twice: Counted fails in run 'three' (Invariant Counted is violated)$" "$work/tokens.out"
+  grep -q "^DETECTED count a finish twice: Counted fails in run 'three'$under (Invariant Counted is violated)$" "$work/tokens.out"
 done

@@ -361,8 +361,8 @@ def _result_type(result: object) -> str:
 
 def _result_label(result: object) -> str:
     if result.operator:
-        return f"reach {result.operator} {result.label}".strip()
-    return result.label or "-"
+        return f"reach {result.operator} {result.label}{result.under_symmetry}".strip()
+    return f"{result.label}{result.under_symmetry}" or "-"
 
 
 def _table_row(idx: int, result: object) -> str:

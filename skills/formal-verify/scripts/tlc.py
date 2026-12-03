@@ -5,7 +5,9 @@
 
 Prints one PASS or FAIL line per run with its distinct state count, then a
 SUMMARY line with the totals. A failing run prints TLC's error and its error
-trace reduced to the variables each step changed (tlc_trace.py).
+trace reduced to the variables each step changed (tlc_trace.py). The line of a
+run or reach check under a symmetry line says "under symmetry <Operator>": after
+the state count when a run passes, and before the colon otherwise.
 
 Matrix file, one directive per line (# starts a comment):
   spec <path.tla>             the spec for the runs below, relative to the file;
@@ -542,6 +544,7 @@ class Result:
     """One line of the runner's report and the output printed under it.
 
     detail is the text printed after the label; states and violation hold what callers count and match on.
+    symmetry is the operator of the section's symmetry line that the run used, or "".
     """
     outcome: Outcome
     name: str = ""
@@ -555,6 +558,12 @@ class Result:
     checks: tuple[str, ...] = ()
     duration_s: float = 0.0
     trace: tlc_trace.Trace | None = None
+    symmetry: str = ""
+
+    @property
+    def under_symmetry(self):
+        """Return the words that name the run's symmetry in its lines, or "" for a run without one."""
+        return f" under symmetry {self.symmetry}" if self.symmetry else ""
 
 
 @dataclass(frozen=True)
@@ -708,8 +717,9 @@ class MutationPlan:
             passed.add(task)
 
     def check(self, checker, detector, only, source, work):
-        """Return the first confirmed detection, None for a miss, or raise on inconclusive evidence.
+        """Return whether a run confirms a detection, with the text for the verdict's line, or raise on inconclusive evidence.
 
+        A detection names the first run that fails; a miss names each run that passed under symmetry, or nothing.
         The caller has passed the same detector and only to check_originals.
         """
         results = [(run_task(checker, self._spec.parent, task, work, source),
@@ -718,17 +728,17 @@ class MutationPlan:
         detections, errors = [], []
         for result, temporal in results:
             if result.outcome is Outcome.UNREACHED:
-                detections.append((result.label, "the model never reaches this state"))
+                detections.append((result, "the model never reaches this state"))
             elif result.outcome is Outcome.FAIL and result.violation and detects(result.violation, detector, temporal):
-                detections.append((result.label, result.detail.removeprefix("Error: ").rstrip(".")))
+                detections.append((result, result.detail.removeprefix("Error: ").rstrip(".")))
             elif result.outcome not in (Outcome.PASS, Outcome.WITNESS):
                 errors.extend(render(result))
         if errors:
             raise ValueError("\n".join(errors))
         if detections:
-            label, reason = detections[0]
-            return f"{detector} fails in run '{label}' ({reason})"
-        return None
+            result, reason = detections[0]
+            return True, f"{detector} fails in run '{result.label}'{result.under_symmetry} ({reason})"
+        return False, "; ".join(f"run '{result.label}' passes{result.under_symmetry}" for result, _ in results if result.symmetry)
 
 
 def detects(found, detector, temporal):
@@ -745,14 +755,14 @@ def detects(found, detector, temporal):
 
 def render(result):
     """Return the lines the matrix runner prints for one result."""
-    name, label, operator = result.name, result.label, result.operator
+    name, label, operator, under = result.name, result.label, result.operator, result.under_symmetry
     head = {
-        Outcome.PASS: f"PASS {name} {label} {result.detail}",
-        Outcome.FAIL: f"FAIL {name} {label}: {result.detail}",
+        Outcome.PASS: f"PASS {name} {label} {result.detail}{under}",
+        Outcome.FAIL: f"FAIL {name} {label}{under}: {result.detail}",
         Outcome.MISSING: f"FAIL {name} {label}: spec {result.detail} not found",
-        Outcome.WITNESS: f"PASS {name} reach {operator} {label}: shortest trace {result.detail}",
-        Outcome.UNREACHED: f"FAIL {name} reach {operator} {label}: the model never reaches this state",
-        Outcome.INCOMPLETE: f"FAIL {name} reach {operator} {label}: {result.detail or 'TLC did not complete the reach check'}",
+        Outcome.WITNESS: f"PASS {name} reach {operator} {label}{under}: shortest trace {result.detail}",
+        Outcome.UNREACHED: f"FAIL {name} reach {operator} {label}{under}: the model never reaches this state",
+        Outcome.INCOMPLETE: f"FAIL {name} reach {operator} {label}{under}: {result.detail or 'TLC did not complete the reach check'}",
         Outcome.NO_RUN: f"FAIL {name} reach {operator}: no run matching '{result.detail}'",
         Outcome.MALFORMED: f"FAIL {result.detail}",
     }[result.outcome]
@@ -801,7 +811,7 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
             elapsed = time.monotonic() - start
             shutil.rmtree(directory / "states", ignore_errors=True)
             result = ordinary(name, run, status, log, checker.limit if timed_out else None, traces, engine_name=engine_name)
-            return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed)
+            return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed, symmetry=task.symmetry)
         wrapper = f"Reach{uuid.uuid4().hex}"
         invariant = f"{wrapper}Negated"
         (directory / f"{wrapper}.tla").write_text(f"---- MODULE {wrapper} ----\nEXTENDS {name}\n{invariant} == ~{operator}\n====\n", encoding="utf-8")
@@ -814,7 +824,7 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
         )
         elapsed = time.monotonic() - start
         result = witness(name, run, operator, invariant, status, log, checker.limit if timed_out else None, traces, engine_name=engine_name)
-        return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed)
+        return replace(result, constants=run_constants, checks=run_checks, duration_s=elapsed, symmetry=task.symmetry)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 

@@ -460,6 +460,33 @@ test("tlc-matrix.sh writes HTML report for mixed PASS, FAIL, and reach WITNESS w
   }
 });
 
+test("the HTML report row of a run or reach check under symmetry names the operator", () => {
+  const dir = fixture();
+  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n====\n");
+  writeFileSync(join(dir, "Two.tla"), "---- MODULE Two ----\n====\n");
+  writeFileSync(join(dir, "checks.matrix"), "spec One.tla\nsymmetry Perms\nreach Full | n=1\nrun n=1 | N=1\nspec Two.tla\nrun n=2 | N=2\n");
+  writeFileSync(join(dir, "tools.jar"), "user supplied");
+  const java = fakeTlc(dir, [
+    'for last; do :; done',
+    'cfg="$(dirname "$last")/MC.cfg"',
+    'if grep -q "^INVARIANT Reach" "$cfg"; then',
+    '  name=$(sed -n "s/^INVARIANT //p" "$cfg")',
+    `  sed "s/ReachNegated/$name/g" ${JSON.stringify(join(logs, "tlc-reach.log"))}`,
+    '  exit 12',
+    'fi',
+    'echo "Model checking completed. No error has been found."',
+    'echo "4 distinct states found"',
+  ].join("\n"));
+  const reportPath = join(dir, "report.html");
+  const result = run(dir, "tlc-matrix.sh", [join(dir, "checks.matrix")], { JAVA: java, TLC_JAR: join(dir, "tools.jar"), TLC_HTML_REPORT: reportPath });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const html = readFileSync(reportPath, "utf8");
+  includes(html, "<td>run</td><td>One</td><td>n=1 under symmetry Perms</td>");
+  includes(html, "<td>reach</td><td>One</td><td>reach Full n=1 under symmetry Perms</td>");
+  includes(html, "<td>run</td><td>Two</td><td>n=2</td>");
+  includes(html, "<h3>One reach Full n=1 under symmetry Perms</h3>");
+});
+
 test("tlc-matrix.sh rejects invalid TLC_HTML_REPORT paths upfront without invoking TLC", () => {
   const dir = fixture();
   writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n====\n");

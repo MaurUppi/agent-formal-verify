@@ -142,6 +142,8 @@ test("a TLA+ mutation runs with its section's symmetry, and a property mutation 
     "spec One.tla", "check PROPERTIES Ends", "run n=5 | N=5",
   ]);
   assert.equal(result.status, 0, result.stdout);
+  includes(result.stdout, "\nDETECTED skip: Small fails in run 'n=4' under symmetry Perms (Invariant Small is violated)\n");
+  includes(result.stdout, "\nDETECTED stall: Ends fails in run 'n=5' (Invariant Small is violated)\n");
   includes(result.stdout, "SUMMARY 2 of 2 mutations detected");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"),
     "SPECIFICATION Spec\nSYMMETRY Perms\nINVARIANTS Small\nSPECIFICATION Spec\nCHECK_DEADLOCK FALSE\nPROPERTIES Ends\n".repeat(2));
@@ -159,7 +161,16 @@ test("a TLA+ reach mutation runs with its section's symmetry", () => {
     'echo "Model checking completed. No error has been found."',
   ].join("\n"), "spec One.tla\nsymmetry Perms\nreach Full | n=4\nrun n=4 | N=4\n");
   assert.equal(result.status, 0, result.stdout);
-  includes(result.stdout, "DETECTED never full: reach:Full fails in run 'n=4' (the model never reaches this state)");
+  includes(result.stdout, "DETECTED never full: reach:Full fails in run 'n=4' under symmetry Perms (the model never reaches this state)");
+});
+
+test("a missed TLA+ mutation names each selected run that passed under symmetry", () => {
+  const { result } = tlaMutations([], ["mutation harmless", "detects Small", "- x + 1", "+ 1 + x"], undefined, undefined, [
+    "spec One.tla", "symmetry Perms", "check INVARIANT Small", "run n=4 | N=4",
+    "spec One.tla", "check INVARIANT Small", "run n=5 | N=5",
+  ]);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nMISSED harmless: run 'n=4' passes under symmetry Perms\nSUMMARY 0 of 1 mutations detected\n");
 });
 
 test("a mutation filter cannot move a target check onto an earlier run", () => {
