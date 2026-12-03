@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+The matrix runner and `mutate.py` now reject, before any run, a matrix line that could change the generated cfg beyond itself. That is a name on a `check` or `reach` line, or a constant's name, that is not a TLA+ identifier or that is a cfg keyword of TLC or everystate, such as `TYPE` or `TYPE_CONSTRAINT`, or a TLA+ reserved word. It is also a constant's value that holds a cfg keyword, even inside a string, a comment opener, or a string that it does not close. Each such line prints `FAIL <matrix>:<line>:` with the problem, and both runners exit 2. `baseline.py record` fails on the same lines. Before this change, the check line `check INVARIANTS InWindow PROPERTIES Bogus`, the constant `FailAt={}PROPERTIES(**)Bogus` or a constant named `PROPERTIES(**)Bogus(**)CONSTANT(**)FailAt` added a `PROPERTIES Bogus` statement to the cfg, and a value with an unclosed string made TLC stop with an unexpected exception. The rule also refuses a cfg keyword used as a model value, such as `Mode=INIT` or `Mode={TYPE,VIEW}`, which TLC 1.7.4 reads as a model value, and a reach operator named like a cfg keyword; rename the value or the operator.
+
 ## 0.4.20 - Protocols between processes routed to TLA+, per-engine helper notes, TLC sandbox reporting, and mutation and Kani baseline fixes
 
 The skill now sends protocols between processes, such as message delivery, retries, leases and crash recovery, to TLA+ in any language. Kani stays the choice for a bounded sequential Rust function, and Lean for sequential properties in other languages or proofs for every size. Before this change, the checker table named only thread interleavings, and the skill preferred Kani for any Rust function whose inputs and loops can be bounded.
