@@ -249,7 +249,8 @@ def native_analysis(tools):
     # A directory on a file system mounted noexec holds programs that cannot run.
     if not os.access(program, os.X_OK):
         raise BuildError(f"cannot run {program}; set LEAN_ANALYSIS_CACHE to a directory where programs can run")
-    # A build in use is never stale. Touching the program itself would make macOS check it again before it runs.
+    # A build in use is never stale. Its directory carries the mark: on macOS, touching the program itself made its
+    # next run about 0.8 s slower.
     with suppress(OSError):
         os.utime(build)
     return program
