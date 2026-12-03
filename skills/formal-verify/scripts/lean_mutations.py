@@ -5,14 +5,11 @@ import json
 import sys
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.dont_write_bytecode = True
 import lean
 import processes
 from lean_records import read_record
-
-HERE = Path(__file__).resolve().parent
 
 
 class AnalysisError(Exception):
@@ -44,8 +41,8 @@ def _analyze(model, project, toolchain, label):
 
     While Lean runs, report the elapsed time on stderr as '[lean] <label>: <N>s elapsed'.
     """
-    done = processes.run_captured(["elan", "run", toolchain, "lake", "--dir", str(project), "env", "lean", "--run",
-                                   str(HERE / "lean-analysis.lean"), "analyze", str(model)],
+    done = processes.run_captured(["elan", "run", toolchain, "lake", "--dir", str(project), "env",
+                                   *lean.analysis(toolchain), "analyze", str(model)],
                                   label=f"[lean] {label}", encoding="utf-8", errors="replace")
     output = done.stdout + done.stderr
     records = [line.removeprefix("AFV_LEAN ") for line in done.stdout.splitlines() if line.startswith("AFV_LEAN ")]
