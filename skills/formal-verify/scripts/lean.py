@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,13 @@ NATIVE_BUILD = (
 )
 # A build that no check has used for this long, or a build directory left by a killed build, is deleted.
 STALE_SECONDS = 7 * 24 * 3600
+CACHE_BUILD_NAME = re.compile(r"lean-analysis-(?:[0-9a-f]{16}|build\.[a-z0-9_]{8})")
+CACHE_MARKER = ".agent-formal-verify-analysis"
+CACHE_ARTIFACTS = {CACHE_MARKER, "LeanAnalysis.lean", "LeanAnalysis.c", "LeanAnalysis.o", "lean-analysis"}
+# Lean, clang and the linker create temporary siblings of their output during a build.
+COMPILER_TEMP = re.compile(r"(?:LeanAnalysis\.c\.tmp[0-9]+|LeanAnalysis-[0-9a-f]+\.o\.tmp|lean-analysis\.tmp[0-9a-f]+)")
+# Both released versions with unmarked native builds (0.4.21 and 0.4.22) copied this exact source.
+LEGACY_ANALYSIS_SHA256 = "7379ce2b155d8e151f095fd6456cabd32953a8af44e8f6d42bba1139001fd707"
 
 
 class CheckError(Exception):
@@ -220,6 +228,51 @@ def toolchain_files(prefix):
     return sorted((path, (status := os.stat(path)).st_size, status.st_mtime_ns) for path in files)
 
 
+def legacy_analysis_copy(path, *, dir_fd=None):
+    """Recognize the helper source left in an unmarked build by 0.4.21 and 0.4.22."""
+    def open_source(name, flags):
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+
+    with suppress(OSError), open(path, "rb", opener=open_source) as source:
+        status = os.fstat(source.fileno())
+        if stat.S_ISREG(status.st_mode) and status.st_size == 22152:
+            return hashlib.sha256(source.read(22153)).hexdigest() == LEGACY_ANALYSIS_SHA256
+    return False
+
+
+def prune_analysis_build(entry, cutoff):
+    """Remove recognized artifacts from the same directory we inspected, even if another build replaces its name."""
+    directory = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        status = os.fstat(directory)
+        if status.st_mtime >= cutoff:
+            return
+        staging = entry.name.startswith("lean-analysis-build.")
+        with os.scandir(directory) as children:
+            artifacts = set()
+            for child in children:
+                if child.name not in CACHE_ARTIFACTS and not (staging and COMPILER_TEMP.fullmatch(child.name)):
+                    return
+                if not child.is_file(follow_symlinks=False):
+                    return
+                artifacts.add(child.name)
+        owner = CACHE_MARKER
+        if owner not in artifacts:
+            owner = "LeanAnalysis.lean"
+            if owner not in artifacts or not legacy_analysis_copy(owner, dir_fd=directory):
+                return
+        if os.fstat(directory).st_mtime_ns != status.st_mtime_ns:
+            return
+        # Keep the ownership evidence until the last unlink so an interrupted prune can finish next time.
+        for artifact in artifacts - {owner}:
+            os.unlink(artifact, dir_fd=directory)
+        os.unlink(owner, dir_fd=directory)
+        if os.path.samestat(status, entry.lstat()):
+            entry.rmdir()
+    finally:
+        os.close(directory)
+
+
 def native_analysis(tools):
     """Return the native build of lean-analysis.lean for the toolchain of these tools, building it on first use.
 
@@ -236,6 +289,7 @@ def native_analysis(tools):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="lean-analysis-build.", dir=cache))
         try:
+            (work / CACHE_MARKER).touch()
             (work / "LeanAnalysis.lean").write_bytes(text)
             names = tools | {"work": work}
             for template in NATIVE_BUILD:
@@ -254,13 +308,9 @@ def native_analysis(tools):
             shutil.rmtree(work, ignore_errors=True)
         cutoff = time.time() - STALE_SECONDS
         for entry in cache.glob("lean-analysis-*"):
-            with suppress(OSError):
-                if entry == build or entry.lstat().st_mtime >= cutoff:
-                    continue
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-                else:
-                    entry.unlink()
+            if entry != build and CACHE_BUILD_NAME.fullmatch(entry.name):
+                with suppress(OSError):
+                    prune_analysis_build(entry, cutoff)
     # A directory on a file system mounted noexec holds programs that cannot run.
     if not os.access(program, os.X_OK):
         raise BuildError(f"cannot run {program}; set LEAN_ANALYSIS_CACHE to a directory where programs can run")

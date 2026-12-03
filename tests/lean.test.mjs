@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { assertProcessStopped, command, disconnectProgress, elanListsPin, excludes, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
@@ -260,10 +260,31 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
   const toolchain = nativeToolchain(dir);
   // Building deletes a build that no check has used for a week, and nothing else in the directory.
   const cache = join(dir, "cache");
-  mkdirSync(join(cache, "lean-analysis-build.old"), { recursive: true });
-  for (const name of ["lean-analysis-0000000000000000", "build.gradle"]) writeFileSync(join(cache, name), "");
+  mkdirSync(cache);
+  const stale = join(cache, "lean-analysis-0000000000000000");
+  mkdirSync(stale);
+  for (const name of ["lean-analysis", ".agent-formal-verify-analysis"]) {
+    writeFileSync(join(stale, name), "");
+  }
+  const interrupted = join(cache, "lean-analysis-build.abcdefgh");
+  mkdirSync(interrupted);
+  writeFileSync(join(interrupted, ".agent-formal-verify-analysis"), "");
+  for (const name of ["LeanAnalysis.c", "LeanAnalysis.c.tmp53257", "LeanAnalysis-f7d64dd3.o.tmp", "lean-analysis.tmpe1a33ec"]) {
+    writeFileSync(join(interrupted, name), "");
+  }
+  const preserved = ["build.gradle", "lean-analysis-notes.md", "lean-analysis-1111111111111111"];
+  for (const name of preserved) writeFileSync(join(cache, name), "keep");
+  const neighbors = ["lean-analysis-notes", "lean-analysis-2222222222222222", "lean-analysis-build.ijklmnop"];
+  for (const name of neighbors) {
+    mkdirSync(join(cache, name));
+    writeFileSync(join(cache, name, "report.txt"), "keep");
+  }
+  writeFileSync(join(cache, neighbors[2], ".agent-formal-verify-analysis"), "");
   const longAgo = new Date("2026-01-01");
   for (const name of readdirSync(cache)) utimesSync(join(cache, name), longAgo, longAgo);
+  const linked = join(cache, "lean-analysis-3333333333333333");
+  symlinkSync(join(cache, neighbors[0]), linked);
+  lutimesSync(linked, longAgo, longAgo);
   const extra = { TASK_PREFIX: toolchain, LEAN_ANALYSIS_CACHE: cache };
   const skill = readdirSync(scripts);
   writeFileSync(join(dir, "calls"), "");
@@ -277,8 +298,11 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
   assert.equal(calls.filter((line) => line.startsWith("lean --root=")).length, 1);
   assert.deepEqual(calls.filter((line) => line.startsWith("leanc ")), ["leanc -c", "leanc -o"]);
   assert.deepEqual(calls.filter((line) => line === "native" || line === "audit"), ["native", "native"]);
-  assert.deepEqual(readdirSync(cache).sort().map((name) => name.replace(/[0-9a-f]{16}$/, "<digest>")),
-    ["build.gradle", "lean-analysis-<digest>"]);
+  assert.equal(existsSync(stale), false);
+  assert.equal(existsSync(interrupted), false);
+  for (const name of preserved) assert.equal(readFileSync(join(cache, name), "utf8"), "keep");
+  for (const name of neighbors) assert.equal(readFileSync(join(cache, name, "report.txt"), "utf8"), "keep");
+  assert.equal(readFileSync(join(linked, "report.txt"), "utf8"), "keep");
   assert.deepEqual(readdirSync(scripts), skill);
 
   // A failed build runs the analysis from source, with the same output, and says why on stderr.
