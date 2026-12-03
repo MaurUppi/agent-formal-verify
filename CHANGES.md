@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.4.20 - Protocols between processes routed to TLA+, per-engine helper notes, TLC sandbox reporting, and mutation and Kani baseline fixes
+
+The skill now sends protocols between processes, such as message delivery, retries, leases and crash recovery, to TLA+ in any language. Kani stays the choice for a bounded sequential Rust function, and Lean for sequential properties in other languages or proofs for every size. Before this change, the checker table named only thread interleavings, and the skill preferred Kani for any Rust function whose inputs and loops can be bounded.
 
 The mutation runner now prints a `FAIL` line for every malformed mutation in the file before it stops, and names the lines where `-` text that occurs more than once starts, as in `its - text occurs 3 times in <model>, want 1 (lines 12, 40, 77)`. Before this change, it stopped at the first malformed mutation, so a file with two stale mutations took two runs, and a repeated `-` text took a search of the model to find.
 
