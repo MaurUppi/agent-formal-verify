@@ -40,6 +40,7 @@ if "--only-codegen" in args:
          "attributes": {"kind": "Proof", "unwind_value": bound}} for name, bound in harnesses.items()]})
     (target / "crate.kani-metadata.json").write_text(json.dumps(metadata))
 else:
+    playback = "--concrete-playback" in args
     mutated = (crate / "src/lib.rs").is_file() and (crate / "src/lib.rs").read_text() == "new\n"
     if config.get("compileError") and mutated:
         print("error: compilation failed")
@@ -54,6 +55,13 @@ else:
     report = json.loads(report_file.read_text())
     if report_file.name == "baseline.json":
         report["verification_results"]["results"][0]["harness_id"] = args[args.index("--harness") + 1]
-    pathlib.Path(args[args.index("--export-json") + 1]).write_text(json.dumps(report))
-    print("Concrete playback unit test fixture")
+    if "--export-json" in args:
+        pathlib.Path(args[args.index("--export-json") + 1]).write_text(json.dumps(report))
+    print(f"Kani fixture check {'with' if playback else 'without'} concrete playback")
+    if config.get("deleteDriverAfterCheck"):
+        (pathlib.Path(kani_home) / f"kani-{config['version']}/bin/kani-driver").unlink()
+    if playback and "playbackExit" in config:
+        sys.exit(config["playbackExit"])
+    if playback:
+        print("Concrete playback unit test fixture")
     sys.exit(1 if report["verification_results"]["results"][0]["status"] == "Failure" else 0)
