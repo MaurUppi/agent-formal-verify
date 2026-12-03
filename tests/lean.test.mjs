@@ -242,7 +242,7 @@ test("the Lean checker replays the built modules through the kernel when the pin
 function nativeToolchain(dir) {
   const toolchain = join(dir, "toolchain");
   mkdirSync(join(toolchain, "bin"), { recursive: true });
-  command(toolchain, "lean", 'echo "lean $*" >> "$TASK_TRACE"; [ "$2" = -c ] && cp "$4" "$3"');
+  command(toolchain, "lean", 'echo "lean $*" >> "$TASK_TRACE"; [ "$1" = --stdin ] && [ "$2" = -c ] && tee "$TASK_TRACE.source" > "$3"');
   // leanc compiles C, then links the program.
   command(toolchain, "leanc", [
     'echo "leanc $1" >> "$TASK_TRACE"',
@@ -295,7 +295,7 @@ test("the Lean checker builds the analysis once with the pin's compiler into its
     assert.equal(result.stderr, source.stderr);
   }
   const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  assert.equal(calls.filter((line) => line.startsWith("lean --root=")).length, 1);
+  assert.equal(calls.filter((line) => line.startsWith("lean --stdin ")).length, 1);
   assert.deepEqual(calls.filter((line) => line.startsWith("leanc ")), ["leanc -c", "leanc -o"]);
   assert.deepEqual(calls.filter((line) => line === "native" || line === "audit"), ["native", "native"]);
   assert.equal(existsSync(stale), false);
@@ -330,6 +330,7 @@ test("a project-local analysis cache leaves the whole project's Lake targets unc
   }
   const [build] = readdirSync(cache);
   assert.deepEqual(readdirSync(join(cache, build)).sort(), [".agent-formal-verify-analysis", "lean-analysis"]);
+  assert.deepEqual(readFileSync(join(dir, "calls.source")), readFileSync(join(scripts, "lean-analysis.lean")));
 
   // Even a cache-shaped directory can contain a real model with the old helper's name.
   const lookalike = join(cache, "lean-analysis-0123456789abcdef");
@@ -350,7 +351,7 @@ test("the Lean checker rebuilds the analysis when the toolchain's libraries or .
   for (const name of ["libLean.a", "Init.olean", "Lean/Elab.olean", "Lean/Elab.ilean"]) writeFileSync(join(library, name), "1");
   const extra = { TASK_PREFIX: toolchain, LEAN_ANALYSIS_CACHE: join(dir, "cache") };
   writeFileSync(join(dir, "calls"), "");
-  const builds = () => readFileSync(join(dir, "calls"), "utf8").split("\n").filter((line) => line.startsWith("lean --root=")).length;
+  const builds = () => readFileSync(join(dir, "calls"), "utf8").split("\n").filter((line) => line.startsWith("lean --stdin ")).length;
   const counts = [];
   // Each change grows or adds a file, so it shows in the size even where the clock does not move between writes.
   for (const change of [

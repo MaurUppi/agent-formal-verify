@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-A native Lean analysis cache inside a project now works on repeated whole-project checks. The compiler reads the installed helper directly. The checker also recognizes copies left by 0.4.21 and 0.4.22 when discovering model sources.
+A native Lean analysis cache inside a project now works on repeated whole-project checks. The compiler reads the helper on standard input. The checker also recognizes copies left by 0.4.21 and 0.4.22 when discovering model sources.
 
 Building a new native Lean analysis program now prunes only stale analysis builds and their abandoned build directories. Files, links and unrelated directories in `LEAN_ANALYSIS_CACHE` are preserved, including names beginning with `lean-analysis-`.
 

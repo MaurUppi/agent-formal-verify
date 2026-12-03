@@ -57,7 +57,7 @@ ANALYSIS = HERE / "lean-analysis.lean"
 # The pin's own compiler builds lean-analysis.lean into a program, as Lake builds an executable that supports the
 # interpreter: -rdynamic lets the interpreter find the native code of the modules that the analysis imports.
 NATIVE_BUILD = (
-    ("{lean}", "--root={source_dir}", "-c", "{work}/LeanAnalysis.c", "{source}"),
+    ("{lean}", "--stdin", "-c", "{work}/LeanAnalysis.c"),
     ("{leanc}", "-c", "-o", "{work}/LeanAnalysis.o", "{work}/LeanAnalysis.c", "-O3", "-DNDEBUG"),
     ("{leanc}", "-o", "{work}/lean-analysis", "{work}/LeanAnalysis.o", "-rdynamic"),
 )
@@ -273,6 +273,22 @@ def prune_analysis_build(entry, cutoff):
         os.close(directory)
 
 
+def compile_analysis(tools, work, text):
+    """Compile the bytes named by the cache key without exposing a .lean source to project discovery."""
+    names = tools | {"work": work}
+    with tempfile.TemporaryFile(dir=work) as source:
+        source.write(text)
+        source.seek(0)
+        for template in NATIVE_BUILD:
+            command = [part.format(**names) for part in template]
+            done = processes.run_captured(command, stdin=source, label="[lean] analysis build", encoding="utf-8", errors="replace")
+            if done.returncode:
+                log = lines(done.stdout + done.stderr)[-20:]
+                raise BuildError("\n".join([f"native build step {' '.join(command)} exited {done.returncode}", *log]))
+    (work / "LeanAnalysis.c").unlink()
+    (work / "LeanAnalysis.o").unlink()
+
+
 def native_analysis(tools):
     """Return the native build of lean-analysis.lean for the toolchain of these tools, building it on first use.
 
@@ -290,15 +306,7 @@ def native_analysis(tools):
         work = Path(tempfile.mkdtemp(prefix="lean-analysis-build.", dir=cache))
         try:
             (work / CACHE_MARKER).touch()
-            names = tools | {"work": work, "source_dir": ANALYSIS.parent, "source": ANALYSIS}
-            for template in NATIVE_BUILD:
-                command = [part.format(**names) for part in template]
-                done = processes.run_captured(command, label="[lean] analysis build", encoding="utf-8", errors="replace")
-                if done.returncode:
-                    log = lines(done.stdout + done.stderr)[-20:]
-                    raise BuildError("\n".join([f"native build step {' '.join(command)} exited {done.returncode}", *log]))
-            (work / "LeanAnalysis.c").unlink()
-            (work / "LeanAnalysis.o").unlink()
+            compile_analysis(tools, work, text)
             try:
                 os.rename(work, build)
             except OSError:
