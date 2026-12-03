@@ -174,7 +174,9 @@ def _binding_problem(label, name, value):
     if problem:
         return f"constant name '{name}' in run '{label}' {problem}"
     problem = value_problem(value)
-    return problem and f"constant '{name}={value}' in run '{label}' {problem}"
+    if problem:
+        return f"constant '{name}={value}' in run '{label}' {problem}"
+    return None
 
 
 def _parse_run(number, label, constants):
@@ -552,7 +554,7 @@ class MatrixPlan:
     """Compile a matrix once for execution, specification recording or mutation selection."""
 
     def __init__(self, path):
-        """Read the matrix at path; raise MatrixError, before any section is built, for each line it rejects."""
+        """Read the matrix at path; raise MatrixError naming each line it rejects, after reading every line."""
         self.path = Path(path)
         self._sections = []
         spec, body, rejected = None, [], []
