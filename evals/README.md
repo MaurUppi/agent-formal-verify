@@ -82,6 +82,40 @@ claude plugin eval . --scaffold --allow-tools Bash Write Edit --runs 1 --no-publ
 
 The cases disallow the `Agent` tool, so the agent follows the skill's single-thread path and every helper call stays in the transcript that the graders read.
 
+## Run on OpenCode and Pi
+
+`claude plugin eval` grades Claude Code only. To check that a change to the skills keeps an agent's behaviour on OpenCode or Pi, run the same three cases through `evals/lib/run.py`. It stages the run the way the scaffold does, launches the agent with no stdin and the case's timeout, then grades the event stream with the case's `checks.json`. Set up the tools first, as above. Each run costs model usage. From the repository root, with a model that each harness has credentials for:
+
+```shell
+python3 -I evals/lib/run.py --harness opencode --model <provider/model> --runs 1 --out /tmp/afv-opencode
+python3 -I evals/lib/run.py --harness pi --model <provider/model> --case kani-frame-size --out /tmp/afv-pi
+```
+
+Add `--case NAME` to run one case and `--judge 'CMD'` to grade the judge checks. A run directory holds `events.jsonl`, `stderr.txt`, `grades.json`, the workspace in `home/cwd` and the plugin copy in `home/plugin`. The command prints each check as `PASS`, `FAIL` or `SKIP`, then `USAGE` and `SUMMARY` lines, and the run directory's path. To grade a stream again, or a Claude trace that `claude plugin eval --keep-temp` kept, run:
+
+```shell
+python3 -I evals/lib/grade.py evals/kani-frame-size claude /path/to/out/trace.jsonl
+python3 -I evals/lib/grade.py evals/kani-frame-size opencode /path/to/events.jsonl --workspace /path/to/home/cwd
+```
+
+`--workspace` is the run's workspace, which the file checks read. Claude and Pi streams name their own working directory for relative paths, and OpenCode's names none.
+
+"Preserved" means the same harness and the same model before and after a change to the skills. The suite measures whether the agent still does what the case asks, not whether OpenCode or Pi match Claude. Compare `SUMMARY` and `USAGE` between two runs of one harness, and run each side more than once, since one run of an agent varies.
+
+Patterns are Python `re` patterns run with no flags, so `^` anchors at the start of the whole text, which is one call's output for an `output` check and all the assistant's text joined for a `reply` check; use `(?m)` or `(?s)` where a pattern needs them. Checks are in `checks.json`, not under a `graders/` folder, because `claude plugin eval` discovers `graders/*.md` there. A check is `skill`, `command`, `output`, `before_edit`, `after_edit`, `file`, `reply` or `judge`. An `output` check matches the output of one shell call and can require that the call succeeded. A `before_edit` check needs the first successful matching call to come before every successful edit of its paths, and at least one such edit after it. An `after_edit` check needs a matching successful call after the first successful edit. A Pi read of `skills/<name>/SKILL.md` counts as loading that skill.
+
+Known differences from the Claude run:
+
+- The case prompts name Claude's tools, `Edit`, `Write` and `Bash`. OpenCode and Pi have their own tool names, and the agent maps them, so the same prompt is a slightly different instruction on each.
+- The `judge` checks run the command you give with the prompt on stdin and read `PASS` or `FAIL` as the first word of its output. This is not the model grading of `claude plugin eval`. With no judge, those checks are `SKIP`. A judge that fails to run or gives neither word is `SKIP` with the reason, not `FAIL`.
+- The old `cited-the-source-line` grader names no target, and its default scope in `claude plugin eval` is unverified. The new `reply` check reads the assistant's text only.
+- The old graders did not require a checker call to succeed, apart from the mutation replay. The new `output` checks read shell calls only, so a skill file or a `Read` that quotes the expected line earns nothing. A Claude run sent to the background has its output read from the later `Read` of its output file.
+- A Claude trace that `plugin eval` kept holds no workspace, so the `file` checks and the judge checks on a file are `SKIP` for it.
+- The Claude `skill` check passes on `agent-formal-verify:formal-verify` after the prefix is dropped. A model that does not load the skill fails it, as it did the old check.
+- Token counts are model requests, and input counts uncached, cache-read and cache-write tokens together. OpenCode's reasoning tokens are added to its output count. Claude's counts come from its result events.
+- OpenCode runs with `permission` set to deny `question` and `subagent`, to mirror the Claude case's disallowed `AskUserQuestion` and `Agent`. `opencode debug agents --standalone` lists both as `deny` for the build agent. That confirms the configuration, not what a model does when it tries a tool. The Pi command disables no tool; its default tools are `read`, `bash`, `edit` and `write`.
+- OpenCode runs with `OPENCODE_DISABLE_CLAUDE_CODE` set, its config directory inside the run's home and its auth, data, cache and state directories in your own. Pi runs with your `~/.pi/agent` for its credentials and no extensions, skills, prompt templates or context files besides the plugin's two skills.
+
 ## Known limits
 
 On macOS the run's sandbox denies listening sockets, and TLC opens one for every model check ([#383](https://github.com/michael-denyer/agent-formal-verify/issues/383)). Until that issue is fixed, `tla-mailbox-close` cannot pass the graders that need TLC output, `added-a-passing-reach-witness` and `replayed-the-fix-commit-as-a-detected-mutation`, with or without the plugin.
