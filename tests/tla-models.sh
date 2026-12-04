@@ -15,8 +15,12 @@ trap 'rm -rf "$work"' EXIT
 source "$ROOT/tests/lib.sh"
 
 bash "$scripts/setup.sh" tla
+# The engine as the runner names it in its lines.
+checker=TLC
+if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then checker=everystate; fi
+fired="every action $checker lists fired in some run"
 TLC_HTML_REPORT="$work/report.html" bash "$scripts/tlc-matrix.sh" "$examples/tla-template/BoundedQueue.matrix" | tee "$work/healthy.out"
-grep -q '^PASS BoundedQueue actions: every action fired in some run$' "$work/healthy.out"
+grep -q "^PASS BoundedQueue actions: $fired\$" "$work/healthy.out"
 if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then
   grep -q '<span>Engine: <code>everystate ' "$work/report.html"
 else
@@ -40,14 +44,14 @@ grep -Eq '^FAIL BoundedQueue action Never: never fired in any run \(line [0-9]+\
 grep -Eq '^SUMMARY 1 of 1 runs passed, 108 distinct states in total, 1 action never fired' "$work/never.out"
 echo 'unfired Never' >> "$work/never/BoundedQueue.matrix"
 bash "$scripts/tlc-matrix.sh" "$work/never/BoundedQueue.matrix" | tee "$work/never.out"
-grep -q '^PASS BoundedQueue actions: every action fired in some run; unfired exempts Never$' "$work/never.out"
+grep -q "^PASS BoundedQueue actions: $fired; unfired exempts Never\$" "$work/never.out"
 
 # The action list of a spec that extends no module loads too, and the conjuncts of an initial predicate are not actions.
 mkdir "$work/bare"
 printf -- "---- MODULE Bare ----\nVARIABLES x, y\nFlip == x' = ~x /\\\\ y' = y\nSpec == x = FALSE /\\\\ y = FALSE /\\\\ [][Flip]_<<x, y>>\n====\n" > "$work/bare/Bare.tla"
 printf 'spec Bare.tla\nrun default |\n' > "$work/bare/Bare.matrix"
 bash "$scripts/tlc-matrix.sh" "$work/bare/Bare.matrix" | tee "$work/bare.out"
-grep -q '^PASS Bare actions: every action fired in some run$' "$work/bare.out"
+grep -q "^PASS Bare actions: $fired\$" "$work/bare.out"
 
 # A dead step never passes where an engine cannot tell it from a live one. TLC counts the steps of an INSTANCE
 # together, and everystate reports only the name of steps written in Spec; the other engine fails each.
@@ -93,7 +97,7 @@ else
 fi
 sed -i.orig 's/m = f \/\\ m # f/m = f/' "$work/nested/Nested.tla"
 bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
-grep -q '^PASS Nested actions: every action fired in some run$' "$work/nested.out"
+grep -q "^PASS Nested actions: $fired\$" "$work/nested.out"
 
 cp -R "$examples/tla-template" "$work/tla"
 sed -i.orig 's|next < consumed + Window|next <= consumed + Window|' "$work/tla/BoundedQueue.tla"

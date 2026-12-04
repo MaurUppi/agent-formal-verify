@@ -1100,7 +1100,7 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
         for action, places in _by_name(failing)]
     results += [Result(Outcome.NOTE, name, detail=f"not decided for {reason}", kind="actions") for reason in undecided]
     exempted = f"; unfired exempts {', '.join(sorted(exempt))}" if exempt else ""
-    return results or verdict(Outcome.PASS, f"every action fired in some run{exempted}")
+    return results or verdict(Outcome.PASS, f"every action {checker.name} lists fired in some run{exempted}")
 
 
 def run_task(checker, matrix_dir, task, work, source=None, traces=False):

@@ -55,7 +55,7 @@ test("an action that no run fires fails the matrix, and an unfired line exempts 
 
   const exempt = tlc(model([...twoRuns, "unfired Reset"]), resetNeverFires);
   assert.equal(exempt.status, 0, exempt.stdout);
-  includes(exempt.stdout, "PASS One actions: every action fired in some run; unfired exempts Reset\nSUMMARY 2 of 2 runs passed, 30 distinct states in total\n");
+  includes(exempt.stdout, "PASS One actions: every action TLC lists fired in some run; unfired exempts Reset\nSUMMARY 2 of 2 runs passed, 30 distinct states in total\n");
 });
 
 test("an action that any run fires passes, exploring the smallest runs first until all have fired", () => {
@@ -64,7 +64,7 @@ test("an action that any run fires passes, exploring the smallest runs first unt
     1: [["Step", 3, 5], ["Reset", 0, 8]], 5: [["Step", 3, 5], ["Reset", 2, 8]], 9: [["Step", 3, 5], ["Reset", 2, 8]],
   }));
   assert.equal(result.status, 0, result.stdout);
-  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  includes(result.stdout, "PASS One actions: every action TLC lists fired in some run\n");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "list 1\nlist 5\nlist 9\n1\n5\n");
 });
 
@@ -119,7 +119,7 @@ test("TLC does not judge the conjuncts of the initial predicate", () => {
   const conjunct = at("Action", "line 8, col 9 to line 8, col 13 of module One", 0, 2773);
   const result = tlc(model(oneRun), [conjunct, `echo "${covered("Step", 2, 5)}"`, completed].join("\n"));
   assert.equal(result.status, 0, result.stdout);
-  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  includes(result.stdout, "PASS One actions: every action TLC lists fired in some run\n");
 });
 
 test("TLC judges two steps of one name by their places", () => {
@@ -165,7 +165,7 @@ test("a definition after a tab is its own step, as TLC counts the tab to column 
   const step = at("Step", "line 1, col 9 to line 1, col 12 of module One", 2);
   const result = tlc(model(oneRun, "\tStep == TRUE"), [step, completed].join("\n"));
   assert.equal(result.status, 0, result.stdout);
-  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  includes(result.stdout, "PASS One actions: every action TLC lists fired in some run\n");
 });
 
 test("everystate reports only names, so the runner does not pass steps that share one", () => {
@@ -177,7 +177,7 @@ test("everystate reports only names, so the runner does not pass steps that shar
   excludes(result.stdout, "PASS One actions");
 
   const exempt = everystate(model([...oneRun, "unfired Next"]), explore);
-  includes(exempt.stdout, "PASS One actions: every action fired in some run; unfired exempts Next\n");
+  includes(exempt.stdout, "PASS One actions: every action everystate lists fired in some run; unfired exempts Next\n");
 
   const dead = everystate(model(oneRun), explored([["Next", 5], ["Next", 7]], []));
   assert.equal(dead.status, 1, dead.stdout + dead.stderr);
@@ -235,7 +235,7 @@ function quantified(failLabels, { neitherExpands = false } = {}) {
 test("a quantifier that one run leaves empty and another expands is judged by its expansion", () => {
   const fired = quantified(["Fail(0)"]);
   assert.equal(fired.status, 0, fired.stdout + fired.stderr);
-  includes(fired.stdout, "PASS One actions: every action fired in some run\n");
+  includes(fired.stdout, "PASS One actions: every action everystate lists fired in some run\n");
 
   const dead = quantified([]);
   assert.equal(dead.status, 1, dead.stdout + dead.stderr);
@@ -275,7 +275,7 @@ test("a step at a quantifier that only some runs list is noted when no run shows
 
   // Once Corrupt fires it is real, so the step at line 7 stood for the empty set.
   const live = nested({ labels: ["Corrupt(1)"] });
-  includes(live.stdout, "PASS One actions: every action fired in some run\n");
+  includes(live.stdout, "PASS One actions: every action everystate lists fired in some run\n");
 
   const exempt = nested({ lines: [...twoRuns, "unfired Corrupt"] });
   includes(exempt.stdout, undecided("Next (line 7)"));
@@ -308,21 +308,21 @@ test("a run that lists no step still unseen is not explored again", () => {
     "fi",
   ].join("\n");
   const result = everystate(dir, explore);
-  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "list 1\nlist 2\nlist 3\n1\n2\n");
 });
 
 // everystate names its root module for a step written in Spec, which for a listing is the wrapper, named anew each run.
 test("a step that everystate places in its listing wrapper is one step of the spec's module", () => {
   const written = (labels) => explored([["Action", 7, "$token"]], labels);
-  includes(everystate(model(twoRuns), written(["Action"])).stdout, "PASS One actions: every action fired in some run\n");
+  includes(everystate(model(twoRuns), written(["Action"])).stdout, "PASS One actions: every action everystate lists fired in some run\n");
   includes(everystate(model(twoRuns), written([])).stdout, "FAIL One action Action: never fired in any run (line 7)\n");
 
   // The quantifier at line 7 is read from the spec's module, so what everystate lists for the empty set is not failed.
   const dir = model(twoRuns, nestedModule);
   const explore = ['if grep -q "N = 1" "$cfg"; then', written([]), "else", explored([["Corrupt", 5]], ["Corrupt(1)"]), "fi"].join("\n");
   const result = everystate(dir, explore);
-  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
 
   // A spec may only extend the module that defines Spec, and its steps written in Spec stand there.
   const extending = model(oneRun, "EXTENDS Lib");
