@@ -196,6 +196,15 @@ test("adding, removing or changing a TLA+ symmetry line, or editing its operator
   assertUnchanged(recordedThenEdited(setup(["symmetry Perms"]), "matrix", () => {}), "matrix");
 });
 
+test("an added or removed unfired line is changed", () => {
+  const exempt = ({ matrix }) => edit(matrix, "check INVARIANTS TypeOK InWindow", "unfired Produce\ncheck INVARIANTS TypeOK InWindow");
+  const added = recordedThenEdited(() => {}, "matrix", exempt);
+  assertChanged(added, "matrix", "added unfired BoundedQueue.tla Produce");
+  const removed = recordedThenEdited(exempt, "matrix", ({ matrix }) => edit(matrix, "unfired Produce\n", ""));
+  assertChanged(removed, "matrix", "removed unfired BoundedQueue.tla Produce");
+  assertUnchanged(recordedThenEdited(exempt, "matrix", () => {}), "matrix");
+});
+
 test("a TLA+ Spec that loses fairness is changed", () => {
   assertChanged(recordedThenEdited(null, "matrix", tla(" /\\ WF_vars(Consume)", "")), "matrix", "changed definition BoundedQueue.tla Spec");
 });

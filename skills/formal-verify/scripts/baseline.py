@@ -10,8 +10,8 @@ change, and so is an added item whose kind narrows what is checked.
   .statements  Lean. The toolchain, and each declaration's kind, type hash and value hash.
                Added declarations are allowed.
   .matrix      TLA+. Each run's effective checks and each reach check's selected inputs,
-               the symmetry of each run and reach check, where an added one is a change,
-               and the normalized definitions of Spec,
+               the symmetry of each run and reach check and each unfired line, where an
+               added one is a change, and the normalized definitions of Spec,
                of each operator a check, reach or symmetry line names, and of the operators those
                reference through local EXTENDS. Local INSTANCE substitutions retain their whole module tree.
   .rs          Kani. Each qualified harness name with its #[kani::should_panic] and
@@ -266,6 +266,8 @@ def tla_surface(path):
     for spec in plan.specs:
         surface.add(f"spec {spec}")
         specs.setdefault(spec, set())
+    for spec, action in plan.unfired:
+        surface.add(f"unfired {spec} {action}")
     for task in tasks:
         if task.reach:
             item = surface.add(f"reach {task.spec} {task.reach.operator} | {collapse(task.reach.match)}",
@@ -315,8 +317,8 @@ class TlaKind:
         return model_entry(self.name, tla_surface(path)), None
 
     def changes(self, entry, path):
-        # Symmetry merges states, so an added symmetry line narrows what a run checks.
-        return differences(entry["surface"], tla_surface(path), ("symmetry",)), []
+        # Symmetry merges states and unfired accepts a dead action, so an added line of either narrows what is checked.
+        return differences(entry["surface"], tla_surface(path), ("symmetry", "unfired")), []
 
     def valid(self, entry):
         return True
