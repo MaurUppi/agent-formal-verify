@@ -302,6 +302,31 @@ grep -q '^  definition value changed' "$work/frozen-opaque.out"
 bash "$scripts/lean-check.sh" "$work/frozen-opaque" --freeze Model/Frozen.lean
 bash "$scripts/lean-check.sh" "$work/frozen-opaque" Model/Frozen.lean
 
+# Lean labels each sorry with its line and column, which a record leaves out,
+# so a line added above these definitions leaves their record as it was.
+lean_project "$work/frozen-sorry"
+cat > "$work/frozen-sorry/Model/Frozen.lean" <<'EOF'
+namespace Frozen
+def helper (n : Nat) : Nat := sorry
+def pick (n : Nat) (h : 0 < n) : Fin n := ⟨0, by sorry⟩
+def halve (n : Nat) : Nat := if n = 0 then 0 else halve (n / 2)
+decreasing_by sorry
+end Frozen
+EOF
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+cp "$work/frozen-sorry/Model/Frozen.statements" "$work/frozen-sorry/first.json"
+sed -i.orig '/^namespace Frozen$/a\
+-- one more line above every sorry
+' "$work/frozen-sorry/Model/Frozen.lean"
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+cmp "$work/frozen-sorry/first.json" "$work/frozen-sorry/Model/Frozen.statements"
+sed -i.orig 's|⟨0, by sorry⟩|⟨n - 1, by sorry⟩|' "$work/frozen-sorry/Model/Frozen.lean"
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+if cmp -s "$work/frozen-sorry/first.json" "$work/frozen-sorry/Model/Frozen.statements"; then
+  echo 'FAIL a changed definition holding sorry kept its record'
+  exit 1
+fi
+
 # Lean generates equation lemmas, induction principles and the equations of a
 # private definition's matcher only when a proof uses them, so a proof edit can
 # remove them. A recursive body sits in an auxiliary: _f for structural
