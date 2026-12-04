@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+`scripts/tlc-matrix.sh` now fails a spec whose runs all pass while one of its actions never fires in any of them, with both TLC engines. After the runs it lists the actions of each run of a spec, then explores runs again, smallest first and without checks, until every listed action has fired. It then prints `PASS <Spec> actions: every action fired in some run` or one `FAIL <Spec> action <Action>: never fired in any run` line per action, and the `SUMMARY` line counts them. A matrix that passed before can now exit 1. Add `unfired <Action>` to the spec's section to accept a step that no instance can take; `scripts/baseline.py compare` prints `CHANGED` for an added or removed one. everystate explores again only runs of up to 500,000 states and prints a `NOTE` line for what it leaves undecided. The check starts the engine once more for each run and once for each run it explores again, which on TLC is a JVM start each time. On the bundled `BoundedQueue` template that is six listings and two explorations, and the median of 7 matrix runs went from 8.9 to 14.7 seconds with TLC and from 0.28 to 0.36 seconds with everystate.
+
 ## 0.4.25 - Kani baseline records the module path of each compiled harness copy
 
 `scripts/baseline.py record` now keeps Kani's name for each copy of a harness that Kani compiles, which holds the module path that loads the file, such as `proofs::check`. `compare` prints `compiled harness <name> as <new paths> instead of <old paths>` when copies compile under other module paths, as when an edit drops one `mod` declaration of the file and adds another. Before, such an edit printed `UNCHANGED` (#436). A record that 0.4.24 wrote, or one that `move` wrote, holds no module paths and still counts the copies of each harness, until the file is recorded again. A Rust target's reference read grows by 618 bytes, to 27,367.
