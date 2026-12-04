@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lutimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
 import { assertProcessStopped, command, disconnectProgress, elanListsPin, excludes, fixture, includes, leanPin, logs, removeFixtures, run, scripts, writeLeanProject } from "./helpers.mjs";
 
@@ -138,7 +138,7 @@ function leanFixture(log, { status = 0, audit = audited, files = [] } = {}) {
     `[ ${status} -ne 0 ] || for target; do target=\${target#"$TASK_PROJECT/"}; echo "$TASK_PROJECT/.lake/build/lib/lean/\${target%.lean:olean}.olean"; done`,
     // A slow build writes the objects first, so the checker must keep output it read before reporting progress.
     '[ -z "$TASK_DELAY" ] || sleep "$TASK_DELAY"',
-    `cat "${join(logs, log)}" >&2; exit ${status}`,
+    `cat "${resolve(logs, log)}" >&2; exit ${status}`,
   ].join("\n"));
   const check = (args = files, output = audit, extra = {}) => run(dir, "lean-check.sh", [project, ...args], { LEAN_PATH: join(project, lib), TASK_AUDIT: output, TASK_BUILT: join(dir, "built"), TASK_PROJECT: project, ...extra });
   return { dir, project, check, result: check() };
@@ -217,6 +217,62 @@ test("the Lean checker fails when Lake fails, without auditing", () => {
   assert.equal(result.status, 1);
   includes(result.stdout, "lake exit 1");
   assert.equal(existsSync(join(dir, "calls")), false);
+});
+
+test("the Lean checker prints Lean's error messages from a failed build whose log goes on after them", () => {
+  const { project, result } = leanFixture("lake-error-eval.log", { status: 1 });
+  assert.equal(result.status, 1);
+  const tail = readFileSync(join(logs, "lake-error-eval.log"), "utf8").trimEnd().split("\n").slice(-40);
+  assert.equal(result.stdout, [
+    `FAIL ${project}: 0 unfinished proofs (sorry), 0 declarations on an added axiom, lake exit 1`,
+    "error: Model/BoundedQueue.lean:76:2: Type mismatch",
+    "  rfl",
+    "has type",
+    "  2 = 2",
+    "but is expected to have type",
+    "  Invariant w init",
+    "... 22 lines left out",
+    ...tail,
+  ].join("\n") + "\n");
+});
+
+test("the Lean checker prints at most 40 lines of error messages before the log's last 40 lines", () => {
+  const log = join(fixture(), "lake.log");
+  const errors = Array.from({ length: 45 }, (_, i) => `error: Model.lean:${i + 1}:0: Unknown identifier \`x${i}\``);
+  const evaluated = ["info: Model.lean:60:0: 0", ...Array.from({ length: 49 }, (_, i) => `${i + 1}`)];
+  writeFileSync(log, [...errors, ...evaluated, "error: build failed"].join("\n") + "\n");
+  const { result } = leanFixture(log, { status: 1 });
+  assert.equal(result.status, 1);
+  const shown = result.stdout.trimEnd().split("\n").slice(1);
+  assert.deepEqual(shown, [...errors.slice(0, 40), "... 16 lines left out", ...evaluated.slice(-39), "error: build failed"]);
+});
+
+test("the Lean checker ends an error message at the next positioned message or build job, not at text inside it", () => {
+  const log = join(fixture(), "lake.log");
+  const evaluated = ["info: /model/Model/B.lean:5:0: 0", ...Array.from({ length: 45 }, (_, i) => `${i + 1}`)];
+  writeFileSync(log, [
+    "✖ [2/3] Building Model.A",
+    "error: /model/Model/A.lean:3:0: ❌️ Docstring on `#guard_msgs` does not match generated message:",
+    "",
+    "info: [1, 2, 3]",
+    "info: /model/Model/A.lean:4:0: done",
+    "error: /model/Model/A.lean:5:0: Unknown identifier `x`",
+    "✖ [3/3] Building Model.B",
+    "trace: .> lean /model/Model/B.lean",
+    ...evaluated,
+    "error: build failed",
+  ].join("\n") + "\n");
+  const { result } = leanFixture(log, { status: 1 });
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stdout.trimEnd().split("\n").slice(1), [
+    "error: /model/Model/A.lean:3:0: ❌️ Docstring on `#guard_msgs` does not match generated message:",
+    "info: [1, 2, 3]",
+    "info: /model/Model/A.lean:4:0: done",
+    "error: /model/Model/A.lean:5:0: Unknown identifier `x`",
+    "... 9 lines left out",
+    ...evaluated.slice(-39),
+    "error: build failed",
+  ]);
 });
 
 test("the Lean checker builds and audits only the files it is given, and says so", () => {

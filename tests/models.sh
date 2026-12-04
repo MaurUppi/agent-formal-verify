@@ -97,6 +97,13 @@ sed -i.orig 's|if s.next < s.consumed + w then|if s.next ≤ s.consumed + w then
 rejected bash "$scripts/lean-check.sh" "$p" | tee "$work/lean.out"
 grep -q 'did not evaluate to .true.' "$work/lean.out"
 
+# Lean writes #eval output after an error, so the error falls outside the last lines of a long log.
+scenario lean-error-before-eval
+sed -i.orig 's|^  simp \[Invariant, init\]$|  exact foo_bar|' "$p/Model/BoundedQueue.lean"
+printf '%s\n' '#eval IO.println (String.intercalate "\n" ((List.range 50).map toString))' >> "$p/Model/BoundedQueue.lean"
+rejected bash "$scripts/lean-check.sh" "$p" | tee "$work/lean.out"
+grep -q '^error: Model/BoundedQueue.lean:76:[0-9]*: Unknown identifier .foo_bar.$' "$work/lean.out"
+
 # A theorem resting on a declared axiom, with no #print axioms line to show it.
 scenario lean-axiom
 printf 'axiom cheat : ∀ n : Nat, n < 3\ntheorem bogus : (10 : Nat) < 3 := cheat 10\n' >> "$p/Model/BoundedQueue.lean"
