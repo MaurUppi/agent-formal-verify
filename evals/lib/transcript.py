@@ -185,8 +185,21 @@ def read_opencode(lines, workspace=None):
             tokens_in += counts.get("input", 0) + cache.get("read", 0) + cache.get("write", 0)
             tokens_out += counts.get("output", 0) + counts.get("reasoning", 0)
         elif event.get("type") == "tool_use":
-            entries.append(_opencode_call(part))
+            entries.extend(_opencode_calls(part))
     return _run(workspace, _finish(entries, workspace), texts, Usage(requests, tokens_in, tokens_out))
+
+
+# A patch names each file it changes on a line of its own text, as `*** Update File: src/lib.rs`.
+PATCH_FILE = re.compile(r"(?m)^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$")
+
+
+def _opencode_calls(part):
+    """Return the calls of one tool part: one edit for each file that a patch names, else one call."""
+    args = (part.get("state") or {}).get("input") or {}
+    call = _opencode_call(part)
+    if call["kind"] != "edit" or call["path"]:
+        return [call]
+    return [{**call, "path": path} for path in PATCH_FILE.findall(args.get("patchText") or "")] or [call]
 
 
 def _opencode_call(part):

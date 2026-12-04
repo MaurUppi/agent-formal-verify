@@ -55,6 +55,24 @@ test("a Claude background run takes the output of the Read of its output file", 
   assert.equal(verdict.r, "PASS");
 });
 
+test("an OpenCode patch is an edit of each file it names", () => {
+  const dir = fixture();
+  const part = (tool, input, output) => JSON.stringify({ type: "tool_use", part: { tool, state: { status: "completed", input, output } } });
+  const patchText = "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-a\n+b\n*** Add File: /tmp/ws/tests/new.rs\n+x\n*** End Patch";
+  const stream = [
+    part("shell", { command: "python3 baseline.py record /tmp/r src/lib.rs" }, "RECORDED src/lib.rs"),
+    part("patch", { patchText }, "Success"),
+    part("shell", { command: "cargo kani" }, "VERIFICATION:- SUCCESSFUL"),
+  ].join("\n") + "\n";
+  const checks = [
+    { name: "recorded-first", kind: "before_edit", command: "baseline\\.py record", output: "RECORDED", paths: ["src/lib.rs"] },
+    { name: "checked-after", kind: "after_edit", output: "SUCCESSFUL", paths: ["tests/new.rs"] },
+  ];
+  const v = gradeChecks(dir, checks, stream, { harness: "opencode", args: ["--workspace", "/tmp/ws"] });
+  assert.equal(v["recorded-first"], "PASS", v.stdout);
+  assert.equal(v["checked-after"], "PASS", v.stdout);
+});
+
 // --- checks --------------------------------------------------------------------------------------------------------
 
 const step = (name, input, output = "", error = false) => [name, input, output, error];
