@@ -52,8 +52,10 @@ USAGE = "usage: lean-check.sh <lake-project-dir> [--freeze] [<file.lean> ...]"
 SORRY = re.compile(r"(warning|error): .*: declaration uses .sorry.")
 AUDITED = re.compile(r"AUDITED [0-9]+ declarations")
 BLANK = re.compile(r"[ \t\n\r\f\v]*")
-# A Lake log line that starts a message or a build job; the lines up to the next one continue the message.
-LOG_ENTRY = re.compile(r"(?:info|warning|error|trace): |\S+ \[[0-9]+/[0-9]+\] ")
+# A Lake log line that starts a message or a build job; the lines up to the next one continue the message. Lean's
+# info and warning messages start with their position, so a message's own text, such as the info: [1, 2, 3] that a
+# failed #guard_msgs quotes, continues it.
+LOG_ENTRY = re.compile(r"(?:info|warning): .*:[0-9]+:[0-9]+: |error: |\S+ \[[0-9]+/[0-9]+\] ")
 OLD_LAKE = re.compile(r"error: (unknown command 'query'|invalid script spec)")
 ANALYSIS = HERE / "lean-analysis.lean"
 # The pin's own compiler builds lean-analysis.lean into a program, as Lake builds an executable that supports the
@@ -463,7 +465,7 @@ def failed_build(log, limit=40):
     """Return the lines of a failed build's log to print: up to limit lines of error messages, then its last lines.
 
     Lean writes #eval output and the messages of later declarations after an error, so the last lines alone can leave
-    the error out. A line marks each run of lines left out between the two.
+    the error out. A line marks each run of two or more lines left out; a single line is printed instead.
     """
     log = [line for line in log if not BLANK.fullmatch(line)]
     shown = set(range(max(len(log) - limit, 0), len(log)))
@@ -477,7 +479,8 @@ def failed_build(log, limit=40):
     selected, previous = [], None
     for index in sorted(shown):
         if previous is not None and index > previous + 1:
-            selected.append(f"... {index - previous - 1} lines left out")
+            gap = index - previous - 1
+            selected.append(log[previous + 1] if gap == 1 else f"... {gap} lines left out")
         selected.append(log[index])
         previous = index
     return selected

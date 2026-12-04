@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-When a Lean build fails, `lean-check.sh` now prints Lean's error messages, up to 40 lines of them, before the last 40 lines of the build log, with a line such as `... 22 lines left out` between them. Before, it printed only the last 40 lines. Lean writes `#eval` output and the messages of later declarations after an error, so a model with more than about 40 such lines lost the `error:` line that said why the build failed (#442). The output is unchanged when every error is among the last 40 lines.
+When a Lean build fails, `lean-check.sh` now prints the build's error messages from Lean and Lake, up to 40 lines of them, before the last 40 lines of the build log. A line such as `... 22 lines left out` marks each run of two or more lines that it leaves out. Before, it printed only the last 40 lines. Lean writes `#eval` output and the messages of later declarations after an error, so a model with more than about 40 such lines lost the `error:` line that said why the build failed (#442). The output is unchanged when every error is among the last 40 lines.
 
 ## 0.4.25 - Kani baseline records the module path of each compiled harness copy
 

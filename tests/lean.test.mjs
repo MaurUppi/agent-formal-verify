@@ -247,6 +247,34 @@ test("the Lean checker prints at most 40 lines of error messages before the log'
   assert.deepEqual(shown, [...errors.slice(0, 40), "... 16 lines left out", ...evaluated.slice(-39), "error: build failed"]);
 });
 
+test("the Lean checker ends an error message at the next positioned message or build job, not at text inside it", () => {
+  const log = join(fixture(), "lake.log");
+  const evaluated = ["info: /model/Model/B.lean:5:0: 0", ...Array.from({ length: 45 }, (_, i) => `${i + 1}`)];
+  writeFileSync(log, [
+    "✖ [2/3] Building Model.A",
+    "error: /model/Model/A.lean:3:0: ❌️ Docstring on `#guard_msgs` does not match generated message:",
+    "",
+    "info: [1, 2, 3]",
+    "info: /model/Model/A.lean:4:0: done",
+    "error: /model/Model/A.lean:5:0: Unknown identifier `x`",
+    "✖ [3/3] Building Model.B",
+    "trace: .> lean /model/Model/B.lean",
+    ...evaluated,
+    "error: build failed",
+  ].join("\n") + "\n");
+  const { result } = leanFixture(log, { status: 1 });
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stdout.trimEnd().split("\n").slice(1), [
+    "error: /model/Model/A.lean:3:0: ❌️ Docstring on `#guard_msgs` does not match generated message:",
+    "info: [1, 2, 3]",
+    "info: /model/Model/A.lean:4:0: done",
+    "error: /model/Model/A.lean:5:0: Unknown identifier `x`",
+    "... 9 lines left out",
+    ...evaluated.slice(-39),
+    "error: build failed",
+  ]);
+});
+
 test("the Lean checker builds and audits only the files it is given, and says so", () => {
   const { dir, project, result } = leanFixture("lake-search.log", { files: ["Model/Sub.lean"] });
   assert.equal(result.status, 0);
