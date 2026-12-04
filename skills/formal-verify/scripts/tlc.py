@@ -109,6 +109,12 @@ ACTION_NAME = re.compile(r"[A-Za-z0-9_]+(?:![A-Za-z0-9_]+)*")
 TLC_COVERAGE = re.compile(
     r"<(?P<step>(?P<name>\S+) line (?P<line>\d+), col (?P<column>\d+) to line \d+, col \d+ of module (?P<module>[^ >]+)"
     r"(?: \((?P<split>\d+) \d+ \d+ \d+\))?)>: [\d,]+:(?P<generated>[\d,]+)")
+# TLC's -tool output puts a marker with a message code and a severity before each message. The code 2772 is the
+# coverage of a next-state step, apart from 2773 for the initial predicate's, and the severity 1 is an error.
+TLC_NEXT_STEP = re.compile(r"^@!@!@STARTMSG 2772:\d+ @!@!@\r?\n(.*)", re.MULTILINE)
+TLC_ERROR = re.compile(r"^@!@!@STARTMSG \d+:1 @!@!@\r?\n", re.MULTILINE)
+# The start of an unnamed INSTANCE statement, or of a definition such as I(y) == INSTANCE M.
+STATEMENT_HEAD = re.compile(r"INSTANCE\b|[A-Za-z0-9_]+\s*(?:\([^)]*\))?\s*==")
 # One edge of a dot dump with action labels, whose label is the action's name and any arguments.
 DOT_EDGE = re.compile(r'-?\d+ -> -?\d+ \[label="((?:[^"\\]|\\.)*)"')
 # Text whose every double quote opens a string that a later quote closes, where a backslash escapes the next character.
@@ -388,12 +394,12 @@ def _merged(directory, step):
     """Whether TLC filed the step of a coverage match away from its definition, as it does for what an INSTANCE brings in.
 
     TLC files all of those at the INSTANCE statement, under the name of one of them. Action is TLC's own name for a
-    step that no operator surrounds.
+    step that no operator surrounds, which is filed at its formula and so starts neither a definition nor a statement.
     """
     name = step["name"]
-    if name == "Action":
-        return False
     text = _source_at(directory / f"{step['module']}.tla", int(step["line"]), int(step["column"]))
+    if name == "Action":
+        return bool(text and STATEMENT_HEAD.match(text))
     return "!" in name or text is None or not re.match(re.escape(name) + r"(?![A-Za-z0-9_])", text)
 
 
@@ -535,11 +541,15 @@ class Tlc(_Engine):
             self.run(directory, "Preflight", "INIT Init\nNEXT Next\n", reach=False, workers="1")
 
     def list_actions(self, directory, module, config, progress_label):
-        """List module's actions under config, which holds no checks. TLC lists no step quantified over an empty set."""
+        """List module's next-state steps under config, which holds no checks. TLC lists no step quantified over an empty set.
+
+        Only -tool output tells them from the conjuncts of the initial predicate, which TLC counts one by one.
+        """
         status, log, timed_out = self._run_listing(directory, module, config, f"Actions{uuid.uuid4().hex}", "", progress_label,
-                                                   options=("-coverage", "1"))
+                                                   options=("-tool", "-coverage", "1"))
+        log = TLC_ERROR.sub("Error: ", log)
         listed = frozenset(Step(step["name"], int(step["split"] or step["line"]), seen_as=step["step"],
-                                merged=_merged(directory, step)) for step in _coverage(log))
+                                merged=_merged(directory, step)) for step in _coverage("\n".join(TLC_NEXT_STEP.findall(log))))
         return Exploration(status, log, timed_out, listed=listed)
 
     def fired_actions(self, directory, module, config, progress_label):

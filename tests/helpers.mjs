@@ -75,8 +75,10 @@ export function installKani(dir, config = {}) {
   return dir;
 }
 const completed = 'echo "Model checking completed. No error has been found."';
-// One line of TLC's coverage statistics: an action with the distinct states and the states it generated.
-export const covered = (name, generated, line = 1) => `<${name} line ${line}, col 1 to line ${line}, col 4 of module One>: ${generated}:${generated}`;
+// One entry of TLC's coverage statistics as its -tool output sends it, under the code of a next-state step (2772) or of
+// the initial predicate (2773): a name, its place, and the distinct states and the states it generated.
+export const entry = (name, place, generated, code = 2772) => `@!@!@STARTMSG ${code}:0 @!@!@\n<${name} ${place}>: ${generated}:${generated}`;
+export const covered = (name, generated, line = 1) => entry(name, `line ${line}, col 1 to line ${line}, col 4 of module One`, generated);
 // The matrix runner lists a passing spec's actions and explores it again to see which fire. The fakes answer both
 // with `explore`, apart from the body, which then sees only the matrix's own runs and reach checks.
 // Action is TLC's own name for a step no operator surrounds, so the default needs no module that defines it.

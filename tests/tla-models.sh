@@ -42,9 +42,9 @@ echo 'unfired Never' >> "$work/never/BoundedQueue.matrix"
 bash "$scripts/tlc-matrix.sh" "$work/never/BoundedQueue.matrix" | tee "$work/never.out"
 grep -q '^PASS BoundedQueue actions: every action fired in some run; unfired exempts Never$' "$work/never.out"
 
-# The action list of a spec that extends no module loads too.
+# The action list of a spec that extends no module loads too, and the conjuncts of an initial predicate are not actions.
 mkdir "$work/bare"
-printf -- "---- MODULE Bare ----\nVARIABLE x\nFlip == x' = ~x\nSpec == x = FALSE /\\\\ [][Flip]_x\n====\n" > "$work/bare/Bare.tla"
+printf -- "---- MODULE Bare ----\nVARIABLES x, y\nFlip == x' = ~x /\\\\ y' = y\nSpec == x = FALSE /\\\\ y = FALSE /\\\\ [][Flip]_<<x, y>>\n====\n" > "$work/bare/Bare.tla"
 printf 'spec Bare.tla\nrun default |\n' > "$work/bare/Bare.matrix"
 bash "$scripts/tlc-matrix.sh" "$work/bare/Bare.matrix" | tee "$work/bare.out"
 grep -q '^PASS Bare actions: every action fired in some run$' "$work/bare.out"

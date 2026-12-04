@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { covered, excludes, explored, fakeEverystate, fakeTlc, fixture, includes, removeFixtures, run } from "./helpers.mjs";
+import { covered, entry, excludes, explored, fakeEverystate, fakeTlc, fixture, includes, removeFixtures, run } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -104,14 +104,23 @@ test("an exploration that lists no action is noted, and one that fails fails the
   assert.equal(none.status, 0, none.stdout);
   includes(none.stdout, "NOTE One actions: not checked, TLC listed none\n");
 
-  const broken = tlc(model(["spec One.tla", "run n=1 | N=1"]), 'echo "Error: out of memory"; exit 255');
+  // The listing asks for -tool output, which marks an error by its message code and not by an "Error:" prefix.
+  const broken = tlc(model(["spec One.tla", "run n=1 | N=1"]), 'echo "@!@!@STARTMSG 1000:1 @!@!@"; echo "out of memory"; exit 255');
   assert.equal(broken.status, 1, broken.stdout);
   includes(broken.stdout, "FAIL One actions: not collected in run 'n=1': Error: out of memory\n");
 });
 
-// A coverage line at any place, with its generated states.
-const at = (name, place, generated) => `echo "<${name} ${place}>: ${generated}:${generated}"`;
+// A coverage entry at any place, with its generated states.
+const at = (name, place, generated, code) => `echo "${entry(name, place, generated, code)}"`;
 const oneRun = ["spec One.tla", "run n=1 | N=1"];
+
+test("TLC does not judge the conjuncts of the initial predicate", () => {
+  // TLC gives each conjunct its own entry, and counts the states under the one that completes them.
+  const conjunct = at("Action", "line 8, col 9 to line 8, col 13 of module One", 0, 2773);
+  const result = tlc(model(oneRun), [conjunct, `echo "${covered("Step", 2, 5)}"`, completed].join("\n"));
+  assert.equal(result.status, 0, result.stdout);
+  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+});
 
 test("TLC judges two steps of one name by their places", () => {
   const next = (line, generated) => at("Next", `line 3, col 1 to line 3, col 4 of module One (${line} 12 ${line} 31)`, generated);
@@ -135,6 +144,9 @@ test("TLC counts the steps of an INSTANCE as one, so the runner does not pass th
     ["Step", place(2, 7, 20), 2],
     ["Step", place(3, 9, 22), 3],
     ["Step", "line 4, col 1 to line 4, col 14 of module Base", 4],
+    // Steps written in an instanced Spec carry TLC's placeholder name, filed at the INSTANCE statement too.
+    ["Action", place(1, 1, 19), 1],
+    ["Action", place(2, 7, 20), 2],
   ]) {
     const result = tlc(model(oneRun, module), [at(name, where, 2), completed].join("\n"));
     assert.equal(result.status, 0, result.stdout);
