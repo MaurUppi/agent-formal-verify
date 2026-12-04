@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.25 - Kani baseline records the module path of each compiled harness copy
 
 `scripts/baseline.py record` now keeps Kani's name for each copy of a harness that Kani compiles, which holds the module path that loads the file, such as `proofs::check`. `compare` prints `compiled harness <name> as <new paths> instead of <old paths>` when copies compile under other module paths, as when an edit drops one `mod` declaration of the file and adds another. Before, such an edit printed `UNCHANGED` (#436). A record that 0.4.24 wrote, or one that `move` wrote, holds no module paths and still counts the copies of each harness, until the file is recorded again. A Rust target's reference read grows by 618 bytes, to 27,367.
 
