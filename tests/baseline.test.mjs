@@ -1182,6 +1182,15 @@ test("a harness added around a recorded module leaves that module's text compare
   }
 });
 
+test("a harness added in a module inside a recorded harness module stays cut out of that module's text", () => {
+  const source = "#[cfg(kani)]\nmod proofs {\n    mod helpers {\n        pub fn h() -> u8 { 3 }\n    }\n    #[kani::proof]\n    fn check() {\n        assert!(helpers::h() == 3);\n    }\n}\n";
+  const setup = ({ rust: path }) => writeFileSync(path, source);
+  const added = rust("        pub fn h() -> u8 { 3 }\n", "        pub fn h() -> u8 { 3 }\n        #[kani::proof]\n        fn helper_check() {}\n");
+  assertUnchanged(recordedThenEdited(setup, "rust", added), "rust");
+  const narrowed = (files) => { added(files); rust("{ 3 }", "{ 2 }")(files); };
+  assertChanged(recordedThenEdited(setup, "rust", narrowed), "rust", "  changed module proofs", "-pub fn h() -> u8 { 3 }", "+pub fn h() -> u8 { 2 }");
+});
+
 test("the diff of a module keeps the whitespace inside a string literal", () => {
   const setup = ({ rust: path }) => writeFileSync(path, '#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn check() {\n        let s = "ab\n    cd";\n        assert!(s.len() == 9);\n    }\n}\n');
   assertChanged(recordedThenEdited(setup, "rust", rust('\n    cd";', '\ncd";')), "rust", "changed module proofs", '-    cd";', '+cd";');

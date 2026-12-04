@@ -551,8 +551,18 @@ def kani_surface(path, reader, omit=()):
         spans.append((match.start(), f"harness {harness.name}", value))
     # Everything in a module that holds a harness can change what the harness checks: a helper, a `use`, a `const` or a
     # macro call can shadow a name that a glob import brings in.
-    scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
-              for harness in harnesses}
+    def innermost(harness):
+        return max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
+
+    def encloses(outer, inner):
+        # None is the file's root, which encloses every module.
+        return outer is None or inner is not None and outer.start <= inner.start and inner.end <= outer.end
+
+    kept = {innermost(harness) for harness in harnesses if harness.name not in omit}
+    # An omitted harness inside a kept harness's module stays in that module's text, cut out, so adding it there leaves
+    # the text as recorded.
+    scopes = kept | {scope for harness in harnesses if harness.name in omit
+                     for scope in [innermost(harness)] if not any(encloses(module, scope) for module in kept)}
     nested = sorted(scopes - {None}, key=lambda module: module.start)
 
     def opening(module):
