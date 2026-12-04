@@ -1154,13 +1154,37 @@ mod proofs {
   assertChanged(recordedThenEdited(setup, "rust", add), "rust", "added harness proofs::self_test");
 });
 
-test("a harness at the file root records the whole file as module crate, inner modules included", () => {
+test("a harness at the file root records the whole file as module crate, apart from each module inside it that holds a harness", () => {
   const files = models();
-  writeFileSync(files.rust, "#[kani::proof]\nfn root() {}\nmod m {\n    fn first() {}\n    use super::*;\n}\n");
+  const root = "#[kani::proof]\nfn root() {}\nmod m {\n    fn first() {}\n    use super::*;\n}\n";
+  writeFileSync(files.rust, `${root}#[cfg(kani)]\nmod p {\n    #[kani::proof]\n    fn inner() {}\n}\n`);
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   const { surface } = JSON.parse(readFileSync(files.record, "utf8")).models[files.rust];
-  assert.deepEqual(Object.keys(surface), ["harness root", "module crate"]);
-  assert.equal(surface["module crate"], readFileSync(files.rust, "utf8"));
+  assert.deepEqual(Object.keys(surface), ["harness p::inner", "harness root", "module crate", "module p"]);
+  assert.equal(surface["module crate"], `${root}\n`);
+  assert.equal(surface["module p"], "#[cfg(kani)]\n{\n    #[kani::proof]\n    fn inner() {}\n}");
+});
+
+// A recorded module whose harness narrows its input, inside a module that holds no harness.
+const nestedHarness = "#[cfg(kani)]\nmod proofs {\n    mod inner {\n        #[kani::proof]\n        fn check() {\n            let n: u8 = kani::any();\n            kani::assume(n < 10);\n            assert!(n < 10);\n        }\n    }\n}\n";
+const narrowedNested = rust("kani::assume(n < 10);", "kani::assume(n < 5);");
+
+test("a harness added around a recorded module leaves that module's text compared on its own", () => {
+  const setup = ({ rust: path }) => writeFileSync(path, nestedHarness);
+  const outer = rust("mod proofs {\n", "mod proofs {\n    #[kani::proof]\n    fn zero() {}\n");
+  const root = (files) => writeFileSync(files.rust, `${readFileSync(files.rust, "utf8")}#[kani::proof]\nfn at_root() {}\n`);
+  for (const added of [outer, root]) {
+    const faithful = recordedThenEdited(setup, "rust", added);
+    assert.ok(!faithful.out.some((line) => line.includes("proofs::inner")), faithful.out.join("\n"));
+    const narrowed = recordedThenEdited(setup, "rust", (files) => { added(files); narrowedNested(files); });
+    assertChanged(narrowed, "rust", "  changed module proofs::inner", "-kani::assume(n < 10);", "+kani::assume(n < 5);");
+    assert.ok(!narrowed.out.some((line) => line.includes("removed module")), narrowed.out.join("\n"));
+  }
+});
+
+test("the diff of a module keeps the whitespace inside a string literal", () => {
+  const setup = ({ rust: path }) => writeFileSync(path, '#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn check() {\n        let s = "ab\n    cd";\n        assert!(s.len() == 9);\n    }\n}\n');
+  assertChanged(recordedThenEdited(setup, "rust", rust('\n    cd";', '\ncd";')), "rust", "changed module proofs", '-    cd";', '+cd";');
 });
 
 // The template with its state built by `impl kani::Arbitrary` in mod proofs, whose method `any` returns body.
@@ -1481,6 +1505,39 @@ test("a move into a recorded mod proofs joins the two module texts, the one reco
     "SUMMARY 0 unchanged, 1 changed"]);
 });
 
+test("a move that nests a recorded module in a recorded mod proofs still compares the nested module's own text", () => {
+  for (const narrow of [false, true]) {
+    const files = models();
+    const old = join(files.dir, "verify/lib.rs");
+    mkdirSync(join(files.dir, "verify"));
+    const inner = "mod inner {\n    #[kani::proof]\n    fn check() {\n        let n: u8 = kani::any();\n        kani::assume(n < 10);\n    }\n}\n";
+    writeFileSync(old, inner);
+    const third = "    #[kani::proof] fn third() {}\n";
+    writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${third}}\n`);
+    assert.equal(baseline(files.dir, "record", files.record, old, files.rust).status, 0);
+    const moved = inner.replace(/^(?=.)/gm, "    ").replace("n < 10", narrow ? "n < 5" : "n < 10");
+    writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${third}${moved}}\n`);
+    rmSync(old);
+    assert.equal(baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs").status, 0);
+    const outcome = compared(files);
+    if (narrow) assertChanged(outcome, "rust", "  changed module proofs::inner", "-kani::assume(n < 10);", "+kani::assume(n < 5);");
+    else assertUnchanged(outcome, "rust");
+  }
+});
+
+test("a move that re-indents a multi-line string literal shows the changed value in the module diff", () => {
+  const files = models();
+  const old = join(files.dir, "verify/lib.rs");
+  mkdirSync(join(files.dir, "verify"));
+  const harness = '#[kani::proof]\nfn check() {\n    let s = "ab\n    cd";\n    assert!(s.len() == 9);\n}\n';
+  writeFileSync(old, harness);
+  assert.equal(baseline(files.dir, "record", files.record, old).status, 0);
+  writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${harness.replace(/^(?=.)/gm, "    ")}}\n`);
+  rmSync(old);
+  assert.equal(baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs").status, 0);
+  assertChanged(compared(files), "rust", "changed module proofs", '-    cd";', '+        cd";');
+});
+
 test("a move of an unrecorded file or into another kind of model is a usage error", () => {
   const unrecorded = moved();
   const again = baseline(unrecorded.files.dir, "move", unrecorded.files.record, unrecorded.old, unrecorded.files.rust);
@@ -1518,7 +1575,7 @@ test("a record in an earlier format is refused by compare, record and move", () 
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   const current = JSON.parse(readFileSync(files.record, "utf8"));
   const moved = join(files.dir, "moved.rs");
-  for (const format of [1, 2]) {
+  for (const format of [1, 2, 3]) {
     const older = JSON.stringify({ ...current, format });
     writeFileSync(files.record, older);
     for (const args of [["compare", files.record], ["record", files.record, files.rust], ["move", files.record, files.rust, moved]]) {

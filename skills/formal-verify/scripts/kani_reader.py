@@ -510,8 +510,8 @@ def kani_surface(path, reader, omit=()):
     form outside those modules.
 
     A module's text runs from its attributes to the end of its block, without the words `mod <name>`, or covers the
-    whole file when a harness sits at its root. A module inside another recorded module is part of that one's text.
-    The text leaves out each harness that omit names.
+    whole file when a harness sits at its root. It leaves out the modules inside it that hold a harness, which have
+    texts of their own, and each harness that omit names.
     """
     raw = path.read_text(encoding="utf-8")
     source = rust_masks(raw)
@@ -553,24 +553,28 @@ def kani_surface(path, reader, omit=()):
     # macro call can shadow a name that a glob import brings in.
     scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
               for harness in harnesses}
-    if None in scopes:
-        recorded = [("crate", 0, len(raw), [(0, len(raw))])]
-    else:
-        outer = [module for module in scopes if not any(other is not module and other.start <= module.start and module.end <= other.end for other in scopes)]
-        recorded = [(module.name, module.start, module.end,
-                     [(re.compile(r"[\s\ufeff]*").match(mask, module.start).end(), module.keyword), (module.body, module.end)])
-                    for module in outer]
-    cuts = sorted((harness.start, harness.end) for harness in harnesses if harness.name in omit)
-    for name, start, _, pieces in recorded:
+    nested = sorted(scopes - {None}, key=lambda module: module.start)
+
+    def opening(module):
+        return re.compile(r"[\s\ufeff]*").match(mask, module.start).end()
+
+    recorded = [("crate", 0, len(raw), [(0, len(raw))], None)] if None in scopes else []
+    recorded += [(module.name, module.start, module.end, [(opening(module), module.keyword), (module.body, module.end)], module)
+                 for module in nested]
+    for name, start, end, pieces, own in recorded:
+        # Each module that holds a harness has its own text, without the ones inside it, so a harness added around a
+        # module leaves that module's text comparable. A cut inside another cut falls away below.
+        cuts = sorted([(opening(module), module.end) for module in nested if module is not own and start <= module.start and module.end <= end]
+                      + [(harness.start, harness.end) for harness in harnesses if harness.name in omit and start <= harness.start and harness.end <= end])
         kept = []
-        for begin, end in pieces:
-            for cut, stop in cuts:
-                if begin <= cut and stop <= end:
+        for begin, stop in pieces:
+            for cut, after in cuts:
+                if begin <= cut and after <= stop:
                     kept.append(raw[begin:cut])
-                    begin = stop
-            kept.append(raw[begin:end])
+                    begin = after
+            kept.append(raw[begin:stop])
         spans.append((start, f"module {name}", "".join(kept)))
-    covered = [(start, end) for _, start, end, _ in recorded]
+    covered = [(start, end) for _, start, end, *_ in recorded]
     for kind, pattern in MACROS:
         for match in pattern.finditer(mask):
             end = after_closing(mask, match.end() - 1)

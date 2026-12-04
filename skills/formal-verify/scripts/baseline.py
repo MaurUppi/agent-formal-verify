@@ -20,8 +20,8 @@ change, and so is an added item whose kind narrows what is checked.
                items, the file and each out-of-line mod declaration that leads to the file from a crate root, through
                #[path], with each route in the file's crates that the record cannot read, such as a mod
                declaration inside a macro. Also the text of each module that holds a harness, from its attributes
-               to the end of its block, or of the whole file for a harness at its root, compared without comments
-               and the whitespace that a reformat can change. A change prints a diff of its lines. An added harness
+               to the end of its block, or of the whole file for a harness at its root, without the modules inside
+               it that hold one, compared without comments and the whitespace that a reformat can change. A change prints a diff of its lines. An added harness
                is left out of its module's text, and is reported only if its name occurs in recorded code. Also
                each kani::assume, kani::any_where, kani::cover! and #[kani::stub] outside those modules; added
                covers there are allowed, added assumes and stubs are changes.
@@ -67,7 +67,7 @@ from lean_records import read_record as read_lean_record
 from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
 
-FORMAT = 3
+FORMAT = 4
 
 
 def lean_surface(path):
@@ -342,8 +342,25 @@ def kani_references(surface):
 
 
 def code_lines(text):
-    """Return the lines of Rust code without their indentation, which a move into a module changes."""
-    return [line.strip() for line in text.splitlines() if line.strip()]
+    """Return the lines of Rust code without their indentation, which a move into a module changes, trailing spaces
+    and blank lines, keeping each of those inside a string literal, where it is part of the value."""
+    literals = rust_masks(text).literals
+
+    def inside(position):
+        return any(start <= position < end for start, end in literals)
+
+    lines, offset = [], 0
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        start, end = offset, offset + len(content)
+        offset += len(line)
+        if not inside(end):
+            content = content.rstrip()
+        if not inside(start):
+            content = content.lstrip()
+        if content or inside(start):
+            lines.append(content)
+    return lines
 
 
 def module_differences(old, new):
