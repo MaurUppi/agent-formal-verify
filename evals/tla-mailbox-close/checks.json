@@ -7,7 +7,7 @@
   {
     "name": "checked-the-protocol-with-tlc",
     "kind": "command",
-    "pattern": "tlc-matrix\\.sh|tla2tools"
+    "pattern": "tlc-matrix\\.sh|tlc2\\.TLC|-jar\\s+\\S*tla2tools"
   },
   {
     "name": "ran-sync",

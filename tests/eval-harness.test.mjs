@@ -247,3 +247,13 @@ test("kani-frame-size: a Claude run that does everything the case asks passes ev
     { args: ["--workspace", workspace, "--judge", `python3 -I ${yes}`] });
   assert.match(v.stdout, /SUMMARY 13 of 13 checks passed\n$/, v.stdout);
 });
+
+test("tla-mailbox-close: looking for the TLC jar is not running TLC", () => {
+  const name = "checked-the-protocol-with-tlc";
+  const checks = JSON.parse(readFileSync(join(root, "evals/tla-mailbox-close/checks.json"), "utf8")).filter((c) => c.name === name);
+  const verdict = (command) => gradeChecks(fixture(), checks, claudeStream([shell(command)]))[name];
+  assert.equal(verdict('find /opt/homebrew -name "tla2tools*.jar" 2>/dev/null | head'), "FAIL");
+  assert.equal(verdict("bash /skill/scripts/tlc-matrix.sh /ws/tla/Mailbox.matrix"), "PASS");
+  assert.equal(verdict("java -cp /tools/tla2tools.jar tlc2.TLC -config Mailbox.cfg Mailbox"), "PASS");
+  assert.equal(verdict("java -jar /tools/tla2tools.jar Mailbox.tla"), "PASS");
+});
