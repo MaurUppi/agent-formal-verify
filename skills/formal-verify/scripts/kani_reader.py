@@ -32,24 +32,17 @@ class RustFunction(NamedTuple):
 
 
 RUST_ITEM = re.compile(r"\b(fn|mod)\s+((?:r#)?\w+)\b|\b(impl|trait)\b")
-INCLUDE = re.compile(r"\binclude\s*!$")
 
 
 def rust_functions(source):
-    """Locate free functions, methods in `impl` and trait blocks outside function bodies, inline modules, out-of-line
-    `mod name;` declarations and `include!(...)` items outside function bodies and those blocks; leave macro and
-    other item bodies opaque, and return the `impl` and trait blocks apart.
+    """Locate free functions, methods in `impl` and trait blocks outside function bodies and inline modules, and leave
+    macro and other item bodies opaque.
 
     A method's name puts its block's header between angle brackets, such as `proofs::<impl kani::Arbitrary for
-    State>::any`. A declaration's or an include's body is its `;`.
+    State>::any`.
     """
     mask = source.without_comments_or_strings
-    functions, modules, opaque, declarations, includes, blocks, counts = [], [], [], [], [], [], {}
-
-    def add_include(boundary, header, stop, in_body):
-        if not in_body and (include := INCLUDE.search(header)):
-            semicolon = re.compile(r"\s*;").match(mask, stop)
-            includes.append(RustFunction("include", boundary, boundary + include.start(), semicolon.end() - 1 if semicolon else stop - 1, stop))
+    functions, modules, opaque, counts = [], [], [], {}
 
     def walk(start, end, namespace=(), in_function=False, in_body=False, in_block=False):
         i, boundary, item = start, start, None
@@ -66,7 +59,6 @@ def rust_functions(source):
                 header = mask[boundary:i].rstrip()
                 if header.endswith("!"):
                     opaque.append((i, stop))
-                    add_include(boundary, header, stop, in_body)
                 i = stop
             elif mask[i] == "{":
                 stop = after_closing(mask, i)
@@ -86,8 +78,6 @@ def rust_functions(source):
                     if re.compile(r"\s*[,>]").match(mask, stop):
                         i = stop
                         continue
-                    # A block's items are no module's items, so an include! or mod in it is no route.
-                    blocks.append((i, stop))
                     walk(i + 1, stop - 1, (*namespace, f"<{normalized(source.uncommented[item[2]:i])}>"), in_body=True, in_block=True)
                 elif item and not macro:
                     kind, name, keyword = item
@@ -104,18 +94,15 @@ def rust_functions(source):
                     walk(i + 1, stop - 1, namespace, True, True)
                 else:
                     opaque.append((i, stop))
-                    add_include(boundary, header, stop, in_body)
                 i = boundary = stop
                 item = None
             else:
                 if mask[i] == ";":
-                    if item and item[0] == "mod" and not in_body:
-                        declarations.append(RustFunction("::".join((*namespace, item[1])), boundary, item[2], i, i + 1))
                     boundary, item = i + 1, None
                 i += 1
 
     walk(0, len(mask))
-    return functions, modules, opaque, declarations, includes, blocks
+    return functions, modules, opaque
 
 
 KANI_ATTRIBUTE = r"#\s*\[\s*(?:cfg_attr\s*\(\s*kani\s*,\s*)?kani\s*::\s*"
@@ -134,8 +121,7 @@ RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:
 
 
 def applies_cfg(attribute):
-    """Return whether a compact `cfg_attr(predicate, attribute, ...)` applies a cfg or a module path in its own
-    attribute list."""
+    """Return whether a compact `cfg_attr(predicate, attribute, ...)` applies a cfg in its own attribute list."""
     arguments, depth, start = [], 0, len("cfg_attr(")
     for i in range(start, len(attribute) - 1):
         depth += (attribute[i] in "([{") - (attribute[i] in ")]}")
@@ -143,7 +129,7 @@ def applies_cfg(attribute):
             arguments.append(attribute[start:i])
             start = i + 1
     arguments.append(attribute[start:-1])
-    return any(argument.startswith(("cfg(", "path=")) or argument.startswith("cfg_attr(") and applies_cfg(argument) for argument in arguments[1:])
+    return any(argument.startswith("cfg(") or argument.startswith("cfg_attr(") and applies_cfg(argument) for argument in arguments[1:])
 
 
 def outer_attributes(source, start, keyword):
@@ -181,12 +167,11 @@ def applied_attributes(mask):
 
 
 def cfg_guards(source, items):
-    """Return the cfg attributes other than cfg(kani), and the cfg_attr ones whose attribute list applies a cfg or a
-    module path, on each (start, keyword, body) item, between its start and its fn or mod keyword, and at the start
-    of its body.
+    """Return the cfg attributes other than cfg(kani), and the cfg_attr ones whose attribute list applies a cfg, on
+    each (start, keyword, body) item, between its start and its fn or mod keyword, and at the start of its body.
 
-    A body of -1 stands for the file, which has only inner attributes, and a body at a `;` for an out-of-line `mod`
-    declaration, which has none. An attribute nested inside another attribute's tokens is not read.
+    A body of -1 stands for the file, which has only inner attributes. An attribute nested inside another attribute's
+    tokens is not read.
     """
     text, mask = source.uncommented, source.without_comments_or_strings
     guards = []
@@ -200,8 +185,6 @@ def cfg_guards(source, items):
         if body >= 0:
             for attribute in outer_attributes(source, start, keyword):
                 read(attribute)
-        if body >= 0 and mask[body] == ";":
-            continue
         inner = body + 1
         while attribute := INNER_ATTRIBUTE.match(mask, inner):
             opener = attribute.end() - 1
@@ -223,7 +206,7 @@ def kani_surface(path, omit=()):
     text, mask = source.uncommented, source.without_comments_or_strings
     if renaming := RENAMING_IMPORT.search(mask):
         raise ValueError(f"{path}: '{collapse(renaming[0])}' brings a Kani assumption, cover, stub, harness or harness attribute in under another name; write each as kani::<name> so the record can read it")
-    functions, modules, opaque, *_ = rust_functions(source)
+    functions, modules, opaque = rust_functions(source)
 
     def harness_at(position):
         if not any(start <= position < end for start, end in opaque):
