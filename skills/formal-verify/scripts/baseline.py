@@ -19,17 +19,12 @@ change, and so is an added item whose kind narrows what is checked.
                than cfg(kani), and the #[cfg_attr(..., cfg(...))] ones, on it, its enclosing
                items, the file and each out-of-line mod declaration that leads to the file from a crate root, through
                #[path], with each route in the file's crates that the record cannot read, such as a mod
-               declaration inside a macro, and each kani::assume, kani::any_where, kani::cover! and
-               #[kani::stub] with its owning free function, under inline modules, or method in an impl or trait block,
-               such as proofs::<impl kani::Arbitrary for State>::any. Unsupported owners fail. Added covers and independent harnesses are allowed.
-               Added assumes and stubs are changes. Also the body of each harness and of each other free function or
-               method in a module that holds a harness, or under one, without its comments, the kani::cover! calls whose
-               conditions cannot run code, and the whitespace that a reformat can change. A helper's record includes
-               its attributes, qualifiers, parameters, return type and where clause as well as its body. An added
-               function or method there is a change, since it can shadow one that a glob import brings in. So is a
-               change to the rest of such a module, such as a use, a const or a macro call, recorded without its
-               functions or the contents of its modules as items in <module>, or items in crate for the file's root.
-               An added harness is also reported if its name occurs in recorded code.
+               declaration inside a macro. Also the text of each module that holds a harness, from its attributes
+               to the end of its block, or of the whole file for a harness at its root, without the modules inside
+               it that hold one, compared without comments and the whitespace that a reformat can change. A change prints a diff of its lines. An added harness
+               is left out of its module's text, and is reported only if its name occurs in recorded code. Also
+               each kani::assume, kani::any_where, kani::cover! and #[kani::stub] outside those modules; added
+               covers there are allowed, added assumes and stubs are changes.
                In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
                each harness it compiles there a module path that a route the record reads gives, and a harness
                that no longer compiles is a change.
@@ -48,6 +43,7 @@ OLD to sit under NEW. Exit codes: 0 unchanged, 1 changed or a record or model
 file that fails to parse, 2 usage error.
 """
 import argparse
+import difflib
 import fcntl
 import hashlib
 import json
@@ -60,12 +56,18 @@ sys.dont_write_bytecode = True
 
 import runner
 import tlc
-from kani_reader import KANI_KEY, RouteReader, compiled_problems, kani_surface
+from kani_reader import (
+    KANI_FORM,
+    KANI_KEY,
+    RouteReader,
+    compiled_problems,
+    kani_surface,
+)
 from lean_records import read_record as read_lean_record
 from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
 
-FORMAT = 3
+FORMAT = 4
 
 
 def lean_surface(path):
@@ -326,42 +328,63 @@ class TlaKind:
 
 
 def kani_references(surface):
-    """Collect identifiers from recorded code, including Kani forms stored outside a body."""
+    """Collect the identifiers in recorded code: each module's text and each Kani form outside the modules."""
     names = set()
     for item, value in surface.items():
-        if item.startswith("body "):
-            code = re.sub(r"^fn\s+(?:r#)?\w+", "", value)
-        elif item.startswith("items in "):
+        if item.startswith("module "):
             code = value
-        elif item.startswith(("assume ", "stub ", "cover ")):
-            code = item.partition(" ")[2].rsplit(" in ", 1)[0]
+        elif item.startswith(KANI_FORM):
+            code = re.sub(r" #\d+$", "", item.partition(" ")[2])
         else:
             continue
         names.update(re.findall(r"(?:r#)?([^\W\d]\w*)", rust_masks(code).without_comments_or_strings))
     return names
 
 
-def added_kani_bodies(old, new):
-    """An added harness can shadow a name an older proof calls or takes as a function value."""
-    references = None
-    for name in new:
-        if not name.startswith("body ") or name in old:
+def code_lines(text):
+    """Return the lines of Rust code without their indentation, which a move into a module changes, trailing spaces
+    and blank lines, keeping each of those inside a string literal, where it is part of the value."""
+    literals = rust_masks(text).literals
+
+    def inside(position):
+        return any(start <= position < end for start, end in literals)
+
+    lines, offset = [], 0
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        start, end = offset, offset + len(content)
+        offset += len(line)
+        if not inside(end):
+            content = content.rstrip()
+        if not inside(start):
+            content = content.lstrip()
+        if content or inside(start):
+            lines.append(content)
+    return lines
+
+
+def module_differences(old, new):
+    """Compare the module texts of two Kani surfaces, apart from comments and whitespace, and show each difference as a
+    diff of their lines."""
+    lines = []
+    for name in [*old, *(name for name in new if name not in old)]:
+        if not name.startswith("module "):
             continue
-        owner = name.removeprefix("body ")
-        harness = "harness " + owner
-        if harness in new:
-            if harness in old:
-                continue
-            if references is None:
-                references = kani_references(old)
-            leaf = re.sub(r"\[\d+\]$", "", owner.rsplit("::", 1)[-1]).removeprefix("r#")
-            if leaf not in references:
-                continue
-        yield f"  added {name}"
+        if name not in new:
+            lines.append(f"  removed {name}")
+            continue
+        before = old.get(name)
+        if before is not None and normalized(before) == normalized(new[name]):
+            continue
+        lines.append(f"  {'added' if before is None else 'changed'} {name}")
+        diff = difflib.unified_diff(code_lines(before or ""), code_lines(new[name]), "recorded", "now", lineterm="", n=2)
+        lines += [f"    {line}" for line in diff]
+    return lines
 
 
 class KaniKind:
-    """Record, compare and move the harnesses, assumptions, covers and stubs of a Kani file, checked against what Kani compiles."""
+    """Record, compare and move the harnesses of a Kani file, the text of their modules and its other Kani forms, checked
+    against what Kani compiles."""
 
     name, suffix, renames = "kani", ".rs", True
 
@@ -384,9 +407,20 @@ class KaniKind:
         return entry, "\n".join(notes) or None
 
     def changes(self, entry, path):
+        recorded = entry["surface"]
         surface = kani_surface(path, self.reader)
-        lines = differences(entry["surface"], surface, ("assume", "stub"))
-        lines.extend(added_kani_bodies(entry["surface"], surface))
+        # An added harness changes what the others check only through its name, so its module is compared without it.
+        added = [name.removeprefix("harness ") for name in surface if name.startswith("harness ") and name not in recorded]
+        if added:
+            surface = kani_surface(path, self.reader, omit=set(added))
+        lines = differences(*({name: value for name, value in part.items() if not name.startswith("module ")} for part in (recorded, surface)),
+                            ("assume", "stub"))
+        lines += module_differences(recorded, surface)
+        if added:
+            # An added harness can shadow a function that recorded code calls or takes as a value.
+            references = kani_references(recorded)
+            lines += [f"  added harness {owner}" for owner in added
+                      if re.sub(r"\[\d+\]$", "", owner.rsplit("::", 1)[-1]).removeprefix("r#") in references]
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
@@ -399,9 +433,9 @@ class KaniKind:
             return lines + problems, []
         # Name each recorded harness that Kani does not compile now; a harness behind a feature that is not a
         # default never compiles, so this cannot count as a change.
-        recorded = {"harness " + re.sub(r"\[\d+\]$", "", KANI_KEY.fullmatch(item)[2])
-                    for item in entry["surface"] if item.startswith("harness ") and item in surface}
-        missing = sorted(recorded - set(names) - set(entry.get("compiled", ())))
+        recorded_harnesses = {"harness " + re.sub(r"\[\d+\]$", "", KANI_KEY.fullmatch(item)[2])
+                              for item in recorded if item.startswith("harness ") and item in surface}
+        missing = sorted(recorded_harnesses - set(names) - set(entry.get("compiled", ())))
         return lines + problems, [unchecked, *(f"  not compiled now {item}" for item in missing)]
 
     def valid(self, entry):
@@ -414,7 +448,21 @@ class KaniKind:
         if module:
             surface = renamed(surface, *module)
             compiled = compiled and list(renamed(dict.fromkeys(compiled), *module))
-        surface = joined(surface, new, existing)
+        if existing is not None:
+            merged, overlap = Surface(existing["surface"]), []
+            for name, value in surface.items():
+                if name.startswith(KANI_FORM):
+                    merged.add(re.sub(r" #\d+$", "", name), value)
+                elif name.startswith("module ") and name in merged:
+                    # The new file's module now holds both texts, its own first.
+                    merged[name] = f"{merged[name]}\n{value}"
+                elif name in merged:
+                    overlap.append(name)
+                else:
+                    merged[name] = value
+            if overlap:
+                raise ValueError(f"{new} already records {', '.join(sorted(overlap))}")
+            surface = dict(merged)
         partial = compiled is None or entry.get("partial", False)
         if existing is not None:
             # The merged list keeps the harnesses of each entry checked against Kani at record, and is partial when
@@ -444,16 +492,12 @@ def model_entry(kind, surface):
 
 
 def joined(surface, new, existing):
-    """Add the items that the entry existing records for the file new, which must not repeat an item of surface, apart
-    from the other items of a Kani module, whose different texts are joined with existing's first."""
+    """Add the items that the entry existing records for the file new, which must not repeat an item of surface."""
     if existing is None:
         return surface
-    recorded = existing["surface"]
-    shared = surface.keys() & recorded.keys()
-    if overlap := {name for name in shared if not name.startswith("items in ")}:
+    if overlap := surface.keys() & existing["surface"].keys():
         raise ValueError(f"{new} already records {', '.join(sorted(overlap))}")
-    texts = {name: surface[name] if surface[name] == recorded[name] else normalized(f"{recorded[name]} {surface[name]}") for name in shared}
-    return {**recorded, **surface, **texts}
+    return {**existing["surface"], **surface}
 
 
 def read_record(path, kinds):
@@ -512,7 +556,10 @@ def renamed(surface, old_module, new_module):
     result = {}
     for name, value in surface.items():
         if (item := KANI_KEY.fullmatch(name)) is None:
-            raise ValueError(f"cannot rename the recorded item '{name}', which is not a Kani harness, assume, cover or stub")
+            if name.startswith(KANI_FORM):
+                result[name] = value
+                continue
+            raise ValueError(f"cannot rename the recorded item '{name}', which is not a Kani harness, module, assume, cover or stub")
         head, owner, duplicate = item.groups()
         parts = [] if owner == "crate" else owner.split("::")
         if parts[:len(old)] == old:

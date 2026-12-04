@@ -16,9 +16,10 @@ import storage
 from rust_source import RustSource, after_closing, normalized, rust_masks
 from surface import Surface, collapse
 
-# A method's owner holds spaces, such as `proofs::<impl kani::Arbitrary for State>::any`. The owner of a module's other
-# items is the module, or `crate` for the file's root.
-KANI_KEY = re.compile(r"(harness |body |items in |(?:assume|cover|stub) .* in )(.+?)( #\d+)?", re.DOTALL)
+# A harness's owner is its qualified function name, and a module item's owner is the module's path, or `crate` for the
+# file's root. A Kani form outside those modules has no owner.
+KANI_KEY = re.compile(r"(harness |module )(.+?)( #\d+)?", re.DOTALL)
+KANI_FORM = ("assume ", "cover ", "stub ")
 
 
 class RustFunction(NamedTuple):
@@ -128,27 +129,8 @@ PROOF = re.compile(KANI_ATTRIBUTE + r"proof(?:_for_contract\s*\([^)]*\))?\s*\)?\
 HARNESS_ATTRIBUTE = re.compile(r"kani::(?:should_panic(?:\(\)|\[\]|\{\})?|unwind(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}))")
 KANI_TOKEN = re.compile(r"\bkani\s*::\s*(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b")
 ATTRIBUTE = re.compile(r"#\s*(!\s*)?\[")
-STATEMENT_END = re.compile(r"\s*;")
-# The mask blanks character contents. String comparisons can call stubbed library code.
-SCALAR_LITERAL = r"""(?:true|false|-?[0-9]\w*(?:\.[0-9]\w*)?(?:[eE][+-][0-9_]+)?|b?'\s*')"""
-LITERAL_COMPARISON = re.compile(rf"{SCALAR_LITERAL}\s*(?:==|!=|<=|>=|<|>)\s*{SCALAR_LITERAL}")
-BOOLEAN_NAME = re.compile(r"(?:r#)?[^\W\d]\w*")
 INNER_ATTRIBUTE = re.compile(r"[\s\ufeff]*#\s*!\s*\[")
 RENAMING_IMPORT = re.compile(r"\buse\s+[^;]*?(?<![\w:])(?:::\s*)?kani\b[^;]*?(?:\bas\b|\*|\b(?:assume|any_where|cover|stub|proof|should_panic|unwind)\w*\b)|\bextern\s+crate\s+kani\s+as\b")
-
-
-def inert_cover(arguments):
-    """Only omit conditions that cannot call an overloaded Rust operator or access a field via Deref."""
-    condition = arguments.partition(",")[0].strip()
-    if not condition:
-        return True
-    for part in re.split(r"&&|\|\|", condition):
-        operand = part.strip()
-        if operand in ("return", "break", "continue", "yield"):
-            return False
-        if not BOOLEAN_NAME.fullmatch(operand) and not LITERAL_COMPARISON.fullmatch(operand):
-            return False
-    return True
 
 
 def applies_cfg(attribute):
@@ -523,8 +505,16 @@ def unread_label(path, unread):
     return f"unread({'; '.join(found)})" if found else ""
 
 
-def kani_surface(path, reader):
-    source = rust_masks(path.read_text(encoding="utf-8"))
+def kani_surface(path, reader, omit=()):
+    """Return the surface of a Kani harness file: each harness, the text of each module that holds one, and each Kani
+    form outside those modules.
+
+    A module's text runs from its attributes to the end of its block, without the words `mod <name>`, or covers the
+    whole file when a harness sits at its root. It leaves out the modules inside it that hold a harness, which have
+    texts of their own, and each harness that omit names.
+    """
+    raw = path.read_text(encoding="utf-8")
+    source = rust_masks(raw)
     text, mask = source.uncommented, source.without_comments_or_strings
     if renaming := RENAMING_IMPORT.search(mask):
         raise ValueError(f"{path}: '{collapse(renaming[0])}' brings a Kani assumption, cover, stub, harness or harness attribute in under another name; write each as kani::<name> so the record can read it")
@@ -532,96 +522,78 @@ def kani_surface(path, reader):
     declared = route_label(path, reader.routes(path))
     unread = unread_label(path, reader.unread(path))
 
-    def owner_at(position, *, attribute=False):
+    def harness_at(position):
         if not any(start <= position < end for start, end in opaque):
             for function in reversed(functions):
-                if function.start <= position < function.end and (position < function.body if attribute else position > function.body):
-                    # The record reads a harness, its attributes and its stubs only on a free function.
-                    if attribute and function.method:
+                if function.start <= position < function.body:
+                    if function.method:
                         break
                     return function
         line = mask.count("\n", 0, position) + 1
-        raise ValueError(f"{path}:{line}: cannot identify a function owner; write Kani forms in free functions under inline modules or in methods of impl or trait blocks outside function bodies, outside macro definitions, and put Kani attributes on free functions")
+        raise ValueError(f"{path}:{line}: cannot identify a function owner; put #[kani::proof], #[kani::should_panic] and #[kani::unwind] on free functions outside macro definitions")
 
     surface = Surface()
-    spans, read, covers = [], [], []
+    spans, read = [], []
+    # Kani refuses these attributes on a function that is not a harness, so only a harness's are recorded.
+    attributes = {}
+    for start, end in applied_attributes(mask):
+        if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
+            read.append((start, end))
+            attributes.setdefault(harness_at(start), []).append(item)
+    harnesses = []
+    for match in PROOF.finditer(mask):
+        read.append(match.span())
+        harness = harness_at(match.start())
+        harnesses.append(harness)
+        enclosing = sorted((item for item in functions + modules if item.start <= harness.start and harness.end <= item.end), key=lambda item: item.start)
+        guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
+        value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
+        spans.append((match.start(), f"harness {harness.name}", value))
+    # Everything in a module that holds a harness can change what the harness checks: a helper, a `use`, a `const` or a
+    # macro call can shadow a name that a glob import brings in.
+    scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
+              for harness in harnesses}
+    nested = sorted(scopes - {None}, key=lambda module: module.start)
+
+    def opening(module):
+        return re.compile(r"[\s\ufeff]*").match(mask, module.start).end()
+
+    recorded = [("crate", 0, len(raw), [(0, len(raw))], None)] if None in scopes else []
+    recorded += [(module.name, module.start, module.end, [(opening(module), module.keyword), (module.body, module.end)], module)
+                 for module in nested]
+    for name, start, end, pieces, own in recorded:
+        # Each module that holds a harness has its own text, without the ones inside it, so a harness added around a
+        # module leaves that module's text comparable. A cut inside another cut falls away below.
+        cuts = sorted([(opening(module), module.end) for module in nested if module is not own and start <= module.start and module.end <= end]
+                      + [(harness.start, harness.end) for harness in harnesses if harness.name in omit and start <= harness.start and harness.end <= end])
+        kept = []
+        for begin, stop in pieces:
+            for cut, after in cuts:
+                if begin <= cut and after <= stop:
+                    kept.append(raw[begin:cut])
+                    begin = after
+            kept.append(raw[begin:stop])
+        spans.append((start, f"module {name}", "".join(kept)))
+    covered = [(start, end) for _, start, end, *_ in recorded]
     for kind, pattern in MACROS:
         for match in pattern.finditer(mask):
             end = after_closing(mask, match.end() - 1)
             read.append((match.start(), end))
-            # A cover whose condition can run code, such as a call or a `return`, can change what its harness checks.
-            if kind == "cover" and inert_cover(mask[match.end():end - 1]):
-                covers.append((match.start(), end))
+            if any(start <= match.start() < stop for start, stop in covered):
+                continue
             # The generator's explicit type arguments constrain its domain alongside its predicate.
             if kind == "any_where":
                 item_kind, expression = "assume", text[match.start():end]
             else:
                 item_kind, expression = kind, text[match.end():end - 1]
             argument = rust_masks(expression)
-            owner = owner_at(match.start(), attribute=kind == "stub").name
-            spans.append((match.start(), f"{item_kind} {collapse(argument.uncommented, argument.literals)} in {owner}", ""))
-    # Kani refuses these attributes on a function that is not a harness, so only a harness's are recorded.
-    attributes = {}
-    for start, end in applied_attributes(mask):
-        if HARNESS_ATTRIBUTE.fullmatch(item := re.sub(r"\s+", "", mask[start:end])):
-            read.append((start, end))
-            attributes.setdefault(owner_at(start, attribute=True), []).append(item)
-    def body(function, start):
-        # Each cover is an item of its own, so an added cover leaves the body as it was.
-        kept = []
-        for begin, end in covers:
-            if function.body < begin < function.end:
-                kept.append(text[start:begin])
-                start = semicolon.end() if (semicolon := STATEMENT_END.match(mask, end)) else end
-        kept.append(text[start:function.end])
-        return normalized(" ".join(kept))
-
-    harnesses = []
-    for match in PROOF.finditer(mask):
-        read.append(match.span())
-        harness = owner_at(match.start(), attribute=True)
-        harnesses.append(harness)
-        enclosing = sorted((item for item in functions + modules if item.start <= harness.start and harness.end <= item.end), key=lambda item: item.start)
-        guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
-        value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
-        spans.append((match.start(), f"harness {harness.name}", value))
-        spans.append((harness.body, f"body {harness.name}", body(harness, harness.body)))
-    # A function in a module that holds a harness, or under one, such as an input helper, is part of what it checks.
-    scopes = {max((module for module in modules if module.start <= harness.start < module.end), key=lambda module: module.start, default=None)
-              for harness in harnesses}
-    recorded_end = 0
-    for function in functions:
-        if function.start >= recorded_end and any(scope is None or scope.start <= function.start < scope.end for scope in scopes):
-            # Functions arrive in source order. A recorded outer body already includes its local items.
-            recorded_end = function.end
-            if function not in harnesses:
-                spans.append((function.body, f"body {function.name}", body(function, function.start)))
-    # Any other item in those modules, such as a `use`, a `const`, a macro call or a module, can shadow a name that a
-    # glob import brings in, so each module records its text without its functions and its modules' contents.
-    for module in [None, *modules]:
-        if module is None:
-            if None not in scopes:
-                continue
-            position, name, start, end = 0, "crate", 0, len(text)
-        elif any(scope is None or scope.start <= module.start < scope.end for scope in scopes):
-            position, name, start, end = module.body, module.name, module.body + 1, module.end - 1
-        else:
-            continue
-        cuts = [(item.start, item.end) for item in functions] + [(item.body + 1, item.end - 1) for item in modules if item != module]
-        kept = []
-        # An enclosing span sorts before the spans it holds, which then fall before start.
-        for cut, stop in sorted(cuts, key=lambda span: (span[0], -span[1])):
-            if start <= cut and stop <= end:
-                kept.append(text[start:cut])
-                start = stop
-        kept.append(text[start:end])
-        spans.append((position, f"items in {name}", normalized(" ".join(kept))))
+            spans.append((match.start(), f"{item_kind} {collapse(argument.uncommented, argument.literals)}", ""))
     for token in KANI_TOKEN.finditer(mask):
-        if not any(start <= token.start() < end for start, end in read):
+        if not any(start <= token.start() < end for start, end in read + covered):
             line = mask.count("\n", 0, token.start()) + 1
             raise ValueError(f"{path}:{line}: '{collapse(token[0])}' is in a form the record cannot read; write kani::assume(...), kani::any_where(...), kani::cover!(...), #[kani::stub(...)], #[kani::proof], #[kani::should_panic] or #[kani::unwind(...)], alone or under #[cfg_attr(kani, ...)]")
-    for _, item, guards in sorted(spans):
-        surface.add(item, guards)
+    for _, item, value in sorted(spans):
+        surface.add(item, value)
     return surface
 
 

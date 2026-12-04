@@ -427,10 +427,10 @@ test("a malformed matrix line fails the record", () => {
 
 test("an added Kani assume is changed", () => {
   const outcome = recordedThenEdited(null, "rust", rust("kani::assume(window > 0 && window <= 2);", "kani::assume(window > 0 && window <= 2);\n        kani::assume(state.next == 0);"));
-  assertChanged(outcome, "rust", "added assume state.next == 0");
+  assertChanged(outcome, "rust", "changed module proofs", "+kani::assume(state.next == 0);");
 });
 
-test("a cfg that can switch a recorded Kani harness off is changed, and cfg(kani) is not", () => {
+test("a cfg that can switch a recorded Kani harness off is changed, and a cfg(kani) added in its module is changed as module text", () => {
   const guarded = recordedThenEdited(null, "rust", rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant", "    #[cfg(feature = \"slow-proofs\")]\n    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant"));
   assertChanged(guarded, "rust", "changed harness proofs::consume_keeps_invariant", 'new: cfg(feature = "slow-proofs")');
   const module = recordedThenEdited(null, "rust", rust("#[cfg(kani)]\nmod proofs {", "#[cfg(kani)]\n#[cfg(not(miri))]\nmod proofs {\n    #![cfg(target_os = \"linux\")]"));
@@ -448,7 +448,7 @@ test("a cfg that can switch a recorded Kani harness off is changed, and cfg(kani
   const marked = recordedThenEdited(setup, "rust", ({ rust: path }) => writeFileSync(path, `\ufeff#![cfg(unix)]\n${readFileSync(path, "utf8")}`));
   assertChanged(marked, "rust", 'new: cfg(unix) cfg(feature = "a")');
   const kani = recordedThenEdited(null, "rust", rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant", "    #[cfg( kani )]\n    #[kani::proof]\n    #[kani::unwind(2)]\n    fn consume_keeps_invariant"));
-  assertUnchanged(kani, "rust");
+  assertChanged(kani, "rust", "changed module proofs", "+#[cfg( kani )]");
 });
 
 test("a cfg on the out-of-line mod declarations that lead to a recorded Kani harness file is changed", () => {
@@ -577,12 +577,12 @@ test("each harness that Kani compiles from a recorded file must be on a route th
   assert.deepEqual(lines(switchedOff), [`NOT CHECKED ${missing.proofs}`, notChecked, "  not compiled now harness a", "SUMMARY 0 unchanged, 0 changed, 1 not checked"]);
   // A removed harness is a change of its own and is not named again.
   writeFileSync(missing.proofs, "fn a() {}\n");
-  assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  removed body a", "  removed harness a", "  removed items in crate", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  removed harness a", "  removed module crate", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
   writeFileSync(missing.proofs, files["src/proofs.rs"]);
   compiles(missing.dir, "src/proofs.rs", ["readable::a"]);
   // A changed text part, or a harness that Kani compiles on a route that the record does not read, is still CHANGED.
   writeFileSync(missing.proofs, "#[kani::proof]\nfn a() { kani::assume(true); }\n");
-  assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  changed body a", "    old: {}", "    new: {kani::assume(true);}", "  added assume true in a", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  changed module crate", "    --- recorded", "    +++ now", "    @@ -1,2 +1,2 @@", "     #[kani::proof]", "    -fn a() {}", "    +fn a() { kani::assume(true); }", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
   writeFileSync(missing.proofs, files["src/proofs.rs"]);
   compiles(missing.dir, "src/proofs.rs", ["readable::a", "proofs::a"]);
   const hiddenNow = baseline(missing.dir, "compare", missing.record);
@@ -643,7 +643,7 @@ test("each harness that Kani compiles from a recorded file must be on a route th
   assert.equal(baseline(moved.dir, "move", moved.record, moved.proofs, checks, "--module", "crate", "inner").status, 0);
   assert.deepEqual(JSON.parse(readFileSync(moved.record, "utf8")).models[checks].compiled, ["harness inner::a"]);
   compiles(moved.dir, "src/checks.rs", []);
-  assert.deepEqual(lines(baseline(moved.dir, "compare", moved.record)), [`CHANGED ${checks}`, "  not compiled harness inner::a", "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(lines(baseline(moved.dir, "compare", moved.record)), [`CHANGED ${checks}`, "  changed module inner", "    --- recorded", "    +++ now", "    @@ -1,2 +1,4 @@", "    +{", "     #[kani::proof]", "     fn a() {}", "    +}", "  not compiled harness inner::a", "SUMMARY 0 unchanged, 1 changed"]);
 });
 
 test("a mod declaration inside cfg_if! is not a route the record reads, so Kani's list decides", () => {
@@ -837,9 +837,9 @@ test("the route reader fails for a file that no route it reads reaches, and name
     `<crate>/sub/proofs.rs: ${unreached}; <crate>/lib.rs:1: cannot read the path in 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/sub/items.rs"))': no Cargo.toml above the crate root sets env!("CARGO_MANIFEST_DIR"), so the record cannot tell which file it reads`);
 });
 
-test("only a cfg_attr whose own attribute list applies cfg guards a Kani harness", () => {
+test("only a cfg_attr whose own attribute list applies cfg guards a Kani harness, while an edit to a recorded module's attributes is changed", () => {
   const docs = ({ rust: path }) => writeFileSync(path, '#[cfg_attr(docsrs, doc(cfg(feature = "x")))]\nmod proofs {\n    #[kani::proof]\n    fn a() { kani::cover!(true); }\n}\n');
-  assertUnchanged(recordedThenEdited(docs, "rust", rust('feature = "x"', 'feature = "y"')), "rust");
+  assertChanged(recordedThenEdited(docs, "rust", rust('feature = "x"', 'feature = "y"')), "rust", "changed module proofs", '-#[cfg_attr(docsrs, doc(cfg(feature = "x")))]', '+#[cfg_attr(docsrs, doc(cfg(feature = "y")))]');
   const guards = (attributes) => {
     const files = models();
     writeFileSync(files.rust, `${attributes}\n#[kani::proof]\nfn a() {}\n`);
@@ -855,15 +855,15 @@ test("only a cfg_attr whose own attribute list applies cfg guards a Kani harness
   assert.equal(guards("#[cfg_attr(a, cfg_attr(b, doc(cfg(c))))]"), "");
 });
 
-test("moving a Kani assumption from a helper into a harness changes its owner", () => {
+test("moving a Kani assumption from a helper into a harness is changed as module text", () => {
   const outcome = recordedThenEdited(null, "rust", ({ rust: path }) => {
     edit(path, "        kani::assume(window > 0 && window <= 2);\n", "");
     edit(path, "        let (window, state) = inputs();", "        let (window, state) = inputs();\n        kani::assume(window > 0 && window <= 2);");
   });
-  assertChanged(outcome, "rust", "removed assume window > 0 && window <= 2", "added assume window > 0 && window <= 2");
+  assertChanged(outcome, "rust", "changed module proofs", "-kani::assume(window > 0 && window <= 2);", "+kani::assume(window > 0 && window <= 2);");
 });
 
-test("Kani items retain qualified owners when equal function names occur in nested modules", () => {
+test("an assume that moves between harnesses in equally named nested modules changes both modules", () => {
   const setup = ({ rust: path }) => writeFileSync(path, [
     "mod outer { mod a { #[kani::proof] fn same() { kani::assume(true); } }",
     "mod b { #[kani::proof] fn same() {} } }", "",
@@ -872,63 +872,58 @@ test("Kani items retain qualified owners when equal function names occur in nest
     edit(path, "fn same() { kani::assume(true); }", "fn same() {}");
     edit(path, "mod b { #[kani::proof] fn same() {}", "mod b { #[kani::proof] fn same() { kani::assume(true); }");
   });
-  assertChanged(outcome, "rust", "removed assume true in outer::a::same", "added assume true in outer::b::same");
+  assertChanged(outcome, "rust", "changed module outer::a", "changed module outer::b", "-{ #[kani::proof] fn same() { kani::assume(true); } }", "+{ #[kani::proof] fn same() { kani::assume(true); } }");
 });
 
-test("moving a Kani cover or stub between functions changes its owner", () => {
-  for (const [first, second, kind] of [
-    ["fn a() { kani::cover!(true); } fn b() {}", "fn a() {} fn b() { kani::cover!(true); }", "cover true"],
-    ["#[kani::stub(real, fake)] fn a() {} fn b() {}", "fn a() {} #[kani::stub(real, fake)] fn b() {}", "stub real, fake"],
+test("moving a Kani cover or stub between functions outside a harness module is unchanged", () => {
+  for (const [first, second] of [
+    ["fn a() { kani::cover!(true); } fn b() {}", "fn a() {} fn b() { kani::cover!(true); }"],
+    ["#[kani::stub(real, fake)] fn a() {} fn b() {}", "fn a() {} #[kani::stub(real, fake)] fn b() {}"],
   ]) {
     const setup = ({ rust: path }) => writeFileSync(path, first);
-    const outcome = recordedThenEdited(setup, "rust", ({ rust: path }) => writeFileSync(path, second));
-    assertChanged(outcome, "rust", `removed ${kind} in a`);
+    assertUnchanged(recordedThenEdited(setup, "rust", ({ rust: path }) => writeFileSync(path, second)), "rust");
   }
 });
 
-test("reordering functions with identical Kani assumptions preserves their owners", () => {
+test("reordering functions with identical Kani assumptions is unchanged, and dropping one of them is changed", () => {
   const a = "fn a() { kani::assume(true); kani::assume(true); }";
   const b = "fn b() { kani::assume(true); }";
   const setup = ({ rust: path }) => writeFileSync(path, `${a}\n${b}\n`);
   assertUnchanged(recordedThenEdited(setup, "rust", ({ rust: path }) => writeFileSync(path, `${b}\n${a}\n`)), "rust");
   const removed = recordedThenEdited(setup, "rust", ({ rust: path }) => edit(path, a, "fn a() { kani::assume(true); }"));
-  assertChanged(removed, "rust", "removed assume true in a #2");
+  assertChanged(removed, "rust", "removed assume true #3");
 });
 
-test("conditional definitions with the same qualified name retain separate Kani owners", () => {
+test("moving an assume between conditional definitions with the same name is unchanged", () => {
   const setup = ({ rust: path }) => writeFileSync(path, "#[cfg(a)] fn same() { kani::assume(true); } #[cfg(b)] fn same() {}");
   const outcome = recordedThenEdited(setup, "rust", ({ rust: path }) => {
     edit(path, "{ kani::assume(true); }", "{}");
     edit(path, "#[cfg(b)] fn same() {}", "#[cfg(b)] fn same() { kani::assume(true); }");
   });
-  assertChanged(outcome, "rust", "removed assume true in same", "added assume true in same[2]");
+  assertUnchanged(outcome, "rust");
 });
 
-test("duplicate assumptions cannot stand in for a constraint on a different function definition", () => {
+test("moving a duplicate assume between conditional definitions with the same name is unchanged", () => {
   const setup = ({ rust: path }) => writeFileSync(path,
     "#[cfg(a)] fn same() { kani::assume(true); kani::assume(true); } #[cfg(b)] fn same() { kani::assume(true); }");
   const outcome = recordedThenEdited(setup, "rust", ({ rust: path }) => writeFileSync(path,
     "#[cfg(a)] fn same() { kani::assume(true); } #[cfg(b)] fn same() { kani::assume(true); kani::assume(true); }"));
-  assertChanged(outcome, "rust", "added assume true in same");
+  assertUnchanged(outcome, "rust");
 });
 
-test("generic free functions and local blocks retain their Kani owner", () => {
+test("an edited assume in a generic free function outside a harness module is removed and added", () => {
   const setup = ({ rust: path }) => writeFileSync(path, "mod m { pub unsafe fn r#type<'a, const N: usize>(x: &'a [u8; N]) { if N > 0 { kani::assume(x[0] > 0); } } }");
   const outcome = recordedThenEdited(setup, "rust", ({ rust: path }) => edit(path, "x[0] > 0", "x[0] > 1"));
-  assertChanged(outcome, "rust", "removed assume x[0] > 0 in m::r#type");
+  assertChanged(outcome, "rust", "removed assume x[0] > 0", "added assume x[0] > 1");
 });
 
-test("a Kani form in an unsupported Rust owner fails instead of being recorded without context", () => {
+test("a Kani proof, should_panic or unwind attribute in an unsupported Rust owner fails instead of being recorded without context", () => {
   for (const source of [
     "impl State { #[kani::proof] fn helper() {} }",
-    "trait T { #[kani::stub(real, fake)] fn helper() {} }",
     "impl State { #[kani::should_panic] fn helper() {} }",
-    "macro_rules! body { () => { kani::assume(true); } }",
-    "fn helper() { wrapper! { kani::assume(true); } }",
-    "fn helper() { wrapper!(kani::assume(true)); }",
-    "fn helper() { macro_rules! body { () => { kani::assume(true); } } }",
-    "fn helper() { impl State { fn local() { kani::assume(true); } } }",
-    "kani::assume(true);",
+    "impl State { #[kani::unwind(2)] fn helper() {} }",
+    "macro_rules! body { () => { #[kani::proof] fn helper() {} } }",
+    "fn helper() { wrapper! { #[kani::proof] fn inner() {} } }",
   ]) {
     const files = models();
     writeFileSync(files.rust, source);
@@ -938,11 +933,30 @@ test("a Kani form in an unsupported Rust owner fails instead of being recorded w
   }
 });
 
+test("a Kani assume or stub in a method, trait, macro or outside any function is recorded as an item", () => {
+  for (const [source, item] of [
+    ["trait T { #[kani::stub(real, fake)] fn helper() {} }", "stub real, fake"],
+    ["trait T { fn helper() { kani::assume(true); } }", "assume true"],
+    ["mod m { impl<T: Copy> From<T> for S { fn from(t: T) -> Self { kani::assume(true); S } } }", "assume true"],
+    ["impl State { fn helper() { kani::assume(true); } }", "assume true"],
+    ["macro_rules! body { () => { kani::assume(true); } }", "assume true"],
+    ["fn helper() { wrapper! { kani::assume(true); } }", "assume true"],
+    ["fn helper() { wrapper!(kani::assume(true)); }", "assume true"],
+    ["fn helper() { impl State { fn local() { kani::assume(true); } } }", "assume true"],
+    ["kani::assume(true);", "assume true"],
+  ]) {
+    const files = models();
+    writeFileSync(files.rust, source);
+    assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0, source);
+    assert.deepEqual(JSON.parse(readFileSync(files.record, "utf8")).models[files.rust].surface, { [item]: "" }, source);
+  }
+});
+
 const multiline = rust("kani::assume(window > 0 && window <= 2);", "kani::assume(\n            window > 0\n            && window <= 2,\n        );");
 
 test("an edit to one line of a multi-line Kani assume is changed", () => {
   const outcome = recordedThenEdited(multiline, "rust", rust("&& window <= 2,", "&& window <= 3,"));
-  assertChanged(outcome, "rust", "removed assume window > 0 && window <= 2,", "added assume window > 0 && window <= 3,");
+  assertChanged(outcome, "rust", "changed module proofs", "-&& window <= 2,", "+&& window <= 3,");
 });
 
 test("a reformatted Kani assume is unchanged", () => {
@@ -954,17 +968,17 @@ test("whitespace inside Rust string literals is part of a Kani assumption", () =
     const value = literal.startsWith("cr") ? `${literal}.to_bytes()` : literal;
     const assumption = `kani::assume(${value}.len() == usize::from(window));`;
     const setup = rust("kani::assume(window > 0 && window <= 2);", assumption);
-    assertChanged(recordedThenEdited(setup, "rust", rust(literal, literal.replace(" b", "  b"))), "rust", "removed assume", "added assume");
+    assertChanged(recordedThenEdited(setup, "rust", rust(literal, literal.replace(" b", "  b"))), "rust", "changed module proofs", `-kani::assume(${value}.len() == usize::from(window));`);
     assertUnchanged(recordedThenEdited(setup, "rust", rust(assumption, `kani::assume(\n    ${value}.len() == usize::from(window)\n);`)), "rust");
   }
 });
 
-test("a removed Kani cover is changed and an added literal cover is not", () => {
-  assertChanged(recordedThenEdited(null, "rust", rust('        kani::cover!(state.next == state.consumed, "queue empty");\n', "")), "rust", 'removed cover state.next == state.consumed, "queue empty"');
-  assertUnchanged(recordedThenEdited(null, "rust", rust("        if let Some(after) = consume(state) {", '        kani::cover!(true, "three");\n        if let Some(after) = consume(state) {')), "rust");
+test("a removed Kani cover is changed, and so is an added literal cover in a harness module", () => {
+  assertChanged(recordedThenEdited(null, "rust", rust('        kani::cover!(state.next == state.consumed, "queue empty");\n', "")), "rust", "changed module proofs", '-kani::cover!(state.next == state.consumed, "queue empty");');
+  assertChanged(recordedThenEdited(null, "rust", rust("        if let Some(after) = consume(state) {", '        kani::cover!(true, "three");\n        if let Some(after) = consume(state) {')), "rust", "changed module proofs", '+kani::cover!(true, "three");');
 });
 
-test("an added Kani cover whose condition can run code is changed, and a comparison of primitive literals is not", () => {
+test("an added Kani cover in a harness module is changed, whether its condition can run code or compares primitive literals", () => {
   const before = "        if let Some(after) = claim(window, state) {";
   const added = (cover) => rust(before, `        ${cover}\n${before}`);
   // A bug that shows only when the window is 2, which the first cover hides by returning before the assertion.
@@ -981,12 +995,12 @@ test("an added Kani cover whose condition can run code is changed, and a compari
       bug(files);
       added(cover)(files);
     });
-    assertChanged(outcome, "rust", claimBody, "kani::cover!(");
+    assertChanged(outcome, "rust", "changed module proofs", "kani::cover!(");
   }
-  assertUnchanged(recordedThenEdited(null, "rust", added('kani::cover!(2u16 < 3u16, "full (window) { return }");')), "rust");
+  assertChanged(recordedThenEdited(null, "rust", added('kani::cover!(2u16 < 3u16, "full (window) { return }");')), "rust", "changed module proofs", '+kani::cover!(2u16 < 3u16, "full (window) { return }");');
 });
 
-test("a comparison that can call PartialEq stays in a Kani body", () => {
+test("a cover added to a Kani harness at the file root is changed, whatever its comparison", () => {
   const source = `use std::cell::Cell;
 struct Gate(Cell<bool>);
 impl PartialEq for Gate {
@@ -1001,14 +1015,10 @@ fn valid() {
 `;
   const setup = ({ rust: path }) => writeFileSync(path, source);
   assertChanged(recordedThenEdited(setup, "rust",
-    rust("    assert!", "    kani::cover!(gate == gate);\n    assert!")), "rust", "changed body valid");
-  for (const condition of ['"left" == "right"', 'b"left" == b"right"', 'r#"left"# == "right"']) {
+    rust("    assert!", "    kani::cover!(gate == gate);\n    assert!")), "rust", "changed module crate", "+kani::cover!(gate == gate);");
+  for (const condition of ['"left" == "right"', 'b"left" == b"right"', 'r#"left"# == "right"', "open", "open || false", "1u8 < 3u8", "'a' != 'z'", "b'x' != b'y'"]) {
     assertChanged(recordedThenEdited(setup, "rust",
-      rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust", "changed body valid");
-  }
-  for (const condition of ["open", "open || false", "1u8 < 3u8", "'a' != 'z'", "b'x' != b'y'"]) {
-    assertUnchanged(recordedThenEdited(setup, "rust",
-      rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust");
+      rust("    assert!", `    kani::cover!(${condition});\n    assert!`)), "rust", "changed module crate", `+kani::cover!(${condition});`);
   }
 });
 
@@ -1023,7 +1033,7 @@ test("an edit to a production function, or a Kani form in its comment or string,
   assertUnchanged(recordedThenEdited(null, "rust", commented), "rust");
 });
 
-test("a narrower Kani helper return type changes the baseline even when its body stays identical", () => {
+test("a narrower Kani helper return type is changed as module text even when its body stays identical", () => {
   const source = `mod proofs {
     fn input() -> u16 { kani::any() }
     #[kani::proof] fn fits() {
@@ -1034,42 +1044,42 @@ test("a narrower Kani helper return type changes the baseline even when its body
   }`;
   const setup = (files) => writeFileSync(files.rust, source);
   const changed = recordedThenEdited(setup, "rust", rust("input() -> u16", "input() -> u8"));
-  assertChanged(changed, "rust", "changed body proofs::input", "fn input()->u16", "fn input()->u8");
+  assertChanged(changed, "rust", "changed module proofs", "-fn input() -> u16 { kani::any() }", "+fn input() -> u8 { kani::any() }");
   assertUnchanged(recordedThenEdited(setup, "rust", rust("input() -> u16", "input( ) /* result */ -> u16")), "rust");
 });
 
-test("turning a Kani assertion helper into an unpolled async function changes the baseline", () => {
+test("turning a Kani assertion helper into an unpolled async function is changed as module text", () => {
   const source = `mod proofs {
     fn validate(x: u8) { assert!(x < 128); }
     #[kani::proof] fn checked() { validate(kani::any()); kani::cover!(true); }
   }`;
   const changed = recordedThenEdited((files) => writeFileSync(files.rust, source), "rust",
     rust("fn validate(", "async fn validate("));
-  assertChanged(changed, "rust", "changed body proofs::validate", "async fn validate");
+  assertChanged(changed, "rust", "changed module proofs", "+async fn validate(");
 });
 
 test("a narrowed input or assumption helper beside a Kani harness is changed", () => {
-  assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed body proofs::inputs");
+  assertChanged(recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = 1;")), "rust", "changed module proofs", "-let window: u16 = kani::any();", "+let window: u16 = 1;");
   const bounded = (files) => {
     rust("kani::assume(state.next <= 6 && state.consumed <= 6);", "kani::assume(bounded(state));")(files);
     rust("    fn inputs()", "    fn bounded(state: State) -> bool {\n        state.next <= 6 && state.consumed <= 6\n    }\n\n    fn inputs()")(files);
   };
-  assertChanged(recordedThenEdited(bounded, "rust", rust("state.next <= 6 && state.consumed <= 6\n", "true\n")), "rust", "changed body proofs::bounded");
+  assertChanged(recordedThenEdited(bounded, "rust", rust("state.next <= 6 && state.consumed <= 6\n", "true\n")), "rust", "changed module proofs", "-state.next <= 6 && state.consumed <= 6", "+true");
   // A helper's covers follow a harness's: one that can run code stays in the body.
   const assumption = "        kani::assume(invariant(window, state));";
-  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed body proofs::inputs");
-  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust");
+  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1 || return (window, state));\n${assumption}`)), "rust", "changed module proofs", "+kani::cover!(window == 1 || return (window, state));");
+  assertChanged(recordedThenEdited(null, "rust", rust(assumption, `        kani::cover!(window == 1, "one");\n${assumption}`)), "rust", "changed module proofs", '+kani::cover!(window == 1, "one");');
 });
 
-test("a function added beside a Kani harness is changed, since it can shadow a production function, and an added harness is not", () => {
+test("a function added beside a Kani harness is changed, since it can shadow a production function, and an added harness that no recorded code names is not", () => {
   // The added claim shadows the one that `use super::*;` brings in, so claim_keeps_invariant no longer checks the production bug.
   const shadowed = recordedThenEdited(null, "rust", (files) => {
     rust("Some(State { next: state.next + 1, ..state })", "Some(State { next: state.next + 2, ..state })")(files);
     rust("    fn inputs()", "    fn claim(_window: u16, _state: State) -> Option<State> {\n        None\n    }\n\n    fn inputs()")(files);
   });
-  assertChanged(shadowed, "rust", "added body proofs::claim");
+  assertChanged(shadowed, "rust", "changed module proofs", "+fn claim(_window: u16, _state: State) -> Option<State> {");
   // An inherent method takes priority over a trait method of the same name.
-  assertChanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    impl State {\n        fn clone(&self) -> Self {\n            *self\n        }\n    }\n\n    fn inputs()")), "rust", "added body proofs::<impl State>::clone");
+  assertChanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    impl State {\n        fn clone(&self) -> Self {\n            *self\n        }\n    }\n\n    fn inputs()")), "rust", "changed module proofs", "+impl State {", "+fn clone(&self) -> Self {");
   assertUnchanged(recordedThenEdited(null, "rust", rust("    fn inputs()", "    #[kani::proof]\n    fn added() {\n        assert!(invariant(1, State { next: 0, consumed: 0 }));\n    }\n\n    fn inputs()")), "rust");
 });
 
@@ -1087,18 +1097,18 @@ const shadowedByUse = (files) => {
 
 test("a use declaration added beside a Kani harness is changed, since it can shadow a production function", () => {
   const shadowed = recordedThenEdited(null, "rust", shadowedByUse);
-  assertChanged(shadowed, "rust", "  changed items in proofs", "    old: use super::*;", "    new: use super::*;use super::fake::claim;");
+  assertChanged(shadowed, "rust", "  changed module proofs", "+use super::fake::claim;");
 });
 
 test("a const added beside a Kani harness is changed, since it can shadow a production function", () => {
   const shadowed = recordedThenEdited(null, "rust", shadowedClaim("    #[allow(non_upper_case_globals)]\n    const claim: fn(u16, State) -> Option<State> = |_, _| None;"));
-  assertChanged(shadowed, "rust", "  changed items in proofs", "    new: use super::*;#[allow(non_upper_case_globals)]const claim:fn(u16,State)->Option<State> =|_,_|None;");
+  assertChanged(shadowed, "rust", "  changed module proofs", "+#[allow(non_upper_case_globals)]", "+const claim: fn(u16, State) -> Option<State> = |_, _| None;");
 });
 
 test("a macro call added beside a Kani harness is changed, since the function it defines can shadow a production function", () => {
   const macro = "    macro_rules! shadow {\n        () => {\n            fn claim(_window: u16, _state: State) -> Option<State> {\n                None\n            }\n        };\n    }\n    shadow!();";
-  assertChanged(recordedThenEdited(null, "rust", shadowedClaim(macro)), "rust", "  changed items in proofs",
-    "    new: use super::*;macro_rules!shadow{()=>{fn claim(_window:u16,_state:State)->Option<State>{None}};}shadow!();");
+  assertChanged(recordedThenEdited(null, "rust", shadowedClaim(macro)), "rust", "  changed module proofs",
+    "+macro_rules! shadow {", "+shadow!();");
 });
 
 test("a helper beside a harness in a function-local module is recorded", () => {
@@ -1112,7 +1122,7 @@ test("a helper beside a harness in a function-local module is recorded", () => {
 `;
   const setup = ({ rust: path }) => writeFileSync(path, source);
   assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
-    "changed body outer::proofs::input");
+    "changed module outer::proofs", "-fn input() -> u8 { kani::any() }", "+fn input() -> u8 { 0 }");
 });
 
 test("an added proof cannot replace a function used by a recorded harness", () => {
@@ -1126,7 +1136,7 @@ mod proofs {
   const setup = ({ rust: path }) => writeFileSync(path, source);
   const add = (name) => rust("    use super::*;",
     `    use super::*;\n    #[kani::proof]\n    fn ${name}() { kani::cover!(true); }`);
-  assertChanged(recordedThenEdited(setup, "rust", add("r#validate")), "rust", "added body proofs::r#validate");
+  assertChanged(recordedThenEdited(setup, "rust", add("r#validate")), "rust", "added harness proofs::r#validate");
   assertUnchanged(recordedThenEdited(setup, "rust", add("unused")), "rust");
 });
 
@@ -1141,15 +1151,40 @@ mod proofs {
 `;
   const setup = ({ rust: path }) => writeFileSync(path, source);
   const add = rust("    #[kani::proof]\n    fn checked()", "    #[kani::proof]\n    fn self_test() {}\n    #[kani::proof]\n    fn checked()");
-  assertChanged(recordedThenEdited(setup, "rust", add), "rust", "added body proofs::self_test");
+  assertChanged(recordedThenEdited(setup, "rust", add), "rust", "added harness proofs::self_test");
 });
 
-test("a harness at the root records each module's other items apart, even when a function opens the module", () => {
+test("a harness at the file root records the whole file as module crate, apart from each module inside it that holds a harness", () => {
   const files = models();
-  writeFileSync(files.rust, "#[kani::proof]\nfn root() {}\nmod m {\n    fn first() {}\n    use super::*;\n}\n");
+  const root = "#[kani::proof]\nfn root() {}\nmod m {\n    fn first() {}\n    use super::*;\n}\n";
+  writeFileSync(files.rust, `${root}#[cfg(kani)]\nmod p {\n    #[kani::proof]\n    fn inner() {}\n}\n`);
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   const { surface } = JSON.parse(readFileSync(files.record, "utf8")).models[files.rust];
-  assert.deepEqual([surface["items in crate"], surface["items in m"]], ["mod m{}", "use super::*;"]);
+  assert.deepEqual(Object.keys(surface), ["harness p::inner", "harness root", "module crate", "module p"]);
+  assert.equal(surface["module crate"], `${root}\n`);
+  assert.equal(surface["module p"], "#[cfg(kani)]\n{\n    #[kani::proof]\n    fn inner() {}\n}");
+});
+
+// A recorded module whose harness narrows its input, inside a module that holds no harness.
+const nestedHarness = "#[cfg(kani)]\nmod proofs {\n    mod inner {\n        #[kani::proof]\n        fn check() {\n            let n: u8 = kani::any();\n            kani::assume(n < 10);\n            assert!(n < 10);\n        }\n    }\n}\n";
+const narrowedNested = rust("kani::assume(n < 10);", "kani::assume(n < 5);");
+
+test("a harness added around a recorded module leaves that module's text compared on its own", () => {
+  const setup = ({ rust: path }) => writeFileSync(path, nestedHarness);
+  const outer = rust("mod proofs {\n", "mod proofs {\n    #[kani::proof]\n    fn zero() {}\n");
+  const root = (files) => writeFileSync(files.rust, `${readFileSync(files.rust, "utf8")}#[kani::proof]\nfn at_root() {}\n`);
+  for (const added of [outer, root]) {
+    const faithful = recordedThenEdited(setup, "rust", added);
+    assert.ok(!faithful.out.some((line) => line.includes("proofs::inner")), faithful.out.join("\n"));
+    const narrowed = recordedThenEdited(setup, "rust", (files) => { added(files); narrowedNested(files); });
+    assertChanged(narrowed, "rust", "  changed module proofs::inner", "-kani::assume(n < 10);", "+kani::assume(n < 5);");
+    assert.ok(!narrowed.out.some((line) => line.includes("removed module")), narrowed.out.join("\n"));
+  }
+});
+
+test("the diff of a module keeps the whitespace inside a string literal", () => {
+  const setup = ({ rust: path }) => writeFileSync(path, '#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn check() {\n        let s = "ab\n    cd";\n        assert!(s.len() == 9);\n    }\n}\n');
+  assertChanged(recordedThenEdited(setup, "rust", rust('\n    cd";', '\ncd";')), "rust", "changed module proofs", '-    cd";', '+cd";');
 });
 
 // The template with its state built by `impl kani::Arbitrary` in mod proofs, whose method `any` returns body.
@@ -1158,9 +1193,8 @@ const arbitrary = (body) => (files) => {
   rust("    fn inputs()", `    impl kani::Arbitrary for State {\n        fn any() -> Self {\n            ${body}\n        }\n    }\n\n    fn inputs()`)(files);
 };
 const anyState = arbitrary("State { next: kani::any(), consumed: kani::any() }");
-const anyOwner = "proofs::<impl kani::Arbitrary for State>::any";
 
-test("a braced const argument leaves the impl methods visible", () => {
+test("a braced const argument on an impl leaves its methods in the module text", () => {
   const source = `const WIDTH: usize = 2;
 struct Input<const N: usize, const M: usize>;
 impl Input<{ WIDTH * 2 }, { WIDTH + 1 }> {
@@ -1171,31 +1205,21 @@ fn bounded() { assert!(Input::<4, 3>::sample() < 128); }
 `;
   const setup = ({ rust: path }) => writeFileSync(path, source);
   assertChanged(recordedThenEdited(setup, "rust", rust("kani::any()", "0")), "rust",
-    "changed body <impl Input<{WIDTH*2},{WIDTH+1}>>::sample");
+    "changed module crate", "-fn sample() -> u8 { kani::any() }", "+fn sample() -> u8 { 0 }");
 });
 
 test("a narrowed input that a Kani Arbitrary impl beside a harness builds is changed", () => {
-  assertChanged(recordedThenEdited(anyState, "rust", rust("next: kani::any()", "next: 0")), "rust", `changed body ${anyOwner}`);
+  assertChanged(recordedThenEdited(anyState, "rust", rust("next: kani::any()", "next: 0")), "rust", "changed module proofs", "-State { next: kani::any(), consumed: kani::any() }", "+State { next: 0, consumed: kani::any() }");
   assertUnchanged(recordedThenEdited(anyState, "rust", rust("impl kani::Arbitrary for State {", "impl kani :: Arbitrary\n    for State\n    {")), "rust");
 });
 
-test("a Kani assumption in a method records under the method's owner", () => {
+test("a Kani assumption removed from a method inside a harness module is changed as module text", () => {
   const assumed = arbitrary("let state = State { next: kani::any(), consumed: kani::any() };\n            kani::assume(state.next <= 6);\n            state");
   const outcome = recordedThenEdited(assumed, "rust", rust("            kani::assume(state.next <= 6);\n", ""));
-  assertChanged(outcome, "rust", `removed assume state.next <= 6 in ${anyOwner}`);
-  for (const [source, item] of [
-    ["impl State { fn helper() { kani::assume(true); } }", "assume true in <impl State>::helper"],
-    ["trait T { fn helper() { kani::assume(true); } }", "assume true in <trait T>::helper"],
-    ["mod m { impl<T: Copy> From<T> for S { fn from(t: T) -> Self { kani::assume(true); S } } }", "assume true in m::<impl<T:Copy>From<T>for S>::from"],
-  ]) {
-    const files = models();
-    writeFileSync(files.rust, source);
-    assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0, source);
-    assert.ok(item in JSON.parse(readFileSync(files.record, "utf8")).models[files.rust].surface, source);
-  }
+  assertChanged(outcome, "rust", "changed module proofs", "-kani::assume(state.next <= 6);");
 });
 
-test("method owners distinguish literal const arguments", () => {
+test("swapping the literal const arguments of two impls beside a harness is changed as module text", () => {
   const source = `struct Input<const TAG: char>;
 impl Input<'a'> { fn sample() -> u8 { kani::any() } }
 impl Input<'b'> { fn sample() -> u8 { 0 } }
@@ -1206,10 +1230,10 @@ fn bounded() { assert!(Input::<'a'>::sample() < 128); }
   const swap = ({ rust: path }) => writeFileSync(path, source.replace(/impl Input<'([ab])'>/g,
     (_, tag) => `impl Input<'${tag === "a" ? "b" : "a"}'>`));
   assertChanged(recordedThenEdited(setup, "rust", swap), "rust",
-    "changed body <impl Input<'a'>>::sample", "changed body <impl Input<'b'>>::sample");
+    "changed module crate", "-impl Input<'a'> { fn sample() -> u8 { kani::any() } }", "+impl Input<'b'> { fn sample() -> u8 { kani::any() } }");
 });
 
-test("a move --module renames the owner of a method beside a harness", () => {
+test("a move --module renames the module that holds an Arbitrary impl beside a harness", () => {
   const files = models();
   anyState(files);
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
@@ -1220,18 +1244,15 @@ test("a move --module renames the owner of a method beside a harness", () => {
   assert.equal(baseline(files.dir, "move", files.record, files.rust, moved, "--module", "proofs", "inner").status, 0);
   assertUnchanged(compared({ ...files, moved }), "moved");
   edit(moved, "next: kani::any()", "next: 0");
-  assertChanged(compared({ ...files, moved }), "moved", "changed body inner::<impl kani::Arbitrary for State>::any");
+  assertChanged(compared({ ...files, moved }), "moved", "changed module inner", "+State { next: 0, consumed: kani::any() }");
 });
-
-const claimBody = "changed body proofs::claim_keeps_invariant";
 
 test("a weakened assertion, input or condition in a Kani harness body is changed", () => {
   const weakened = recordedThenEdited(null, "rust", rust("assert!(invariant(window, after));", "assert!(invariant(window, after) || window > 1);"));
-  assertChanged(weakened, "rust", claimBody);
-  assert.deepEqual(weakened.out.slice(1, 4), [
-    `  ${claimBody}`,
-    "    old: {let(window,state)=inputs();kani::cover!(state.next==state.consumed+window,\"window full\");if let Some(after)=claim(window,state){assert!(invariant(window,after));}}",
-    "    new: {let(window,state)=inputs();kani::cover!(state.next==state.consumed+window,\"window full\");if let Some(after)=claim(window,state){assert!(invariant(window,after)||window>1);}}",
+  assertChanged(weakened, "rust", "changed module proofs");
+  assert.deepEqual(weakened.out.filter((line) => /^ {4}[-+](?![-+])/.test(line)), [
+    "    -assert!(invariant(window, after));",
+    "    +assert!(invariant(window, after) || window > 1);",
   ]);
   const inlined = rust("let (window, state) = inputs();", "let (window, state) = inputs();\n        let step: u16 = kani::any();");
   for (const [setup, from, to] of [
@@ -1240,7 +1261,7 @@ test("a weakened assertion, input or condition in a Kani harness body is changed
     [inlined, "let step: u16 = kani::any();", "let step: u16 = kani::any_where(|s: &u16| *s < 2);"],
     [null, "if let Some(after) = claim(window, state) {", "if let Some(after) = claim(window, state).filter(|_| window > 1) {"],
   ]) {
-    assertChanged(recordedThenEdited(setup, "rust", rust(from, to)), "rust", claimBody);
+    assertChanged(recordedThenEdited(setup, "rust", rust(from, to)), "rust", "changed module proofs", `+${to}`);
   }
 });
 
@@ -1265,7 +1286,7 @@ test("reformatting or commenting a Kani harness body is unchanged, and whitespac
   ].join("\n");
   assertUnchanged(recordedThenEdited(null, "rust", rust(body, reformatted)), "rust");
   const message = rust("assert!(invariant(window, after));", 'assert!(invariant(window, after), "a b");');
-  assertChanged(recordedThenEdited(message, "rust", rust('"a b"', '"a  b"')), "rust", claimBody);
+  assertChanged(recordedThenEdited(message, "rust", rust('"a b"', '"a  b"')), "rust", "changed module proofs", '+assert!(invariant(window, after), "a  b");');
 });
 
 test("rustfmt spacing between assignment and borrow compares unchanged", () => {
@@ -1278,10 +1299,10 @@ test("rustfmt spacing between assignment and borrow compares unchanged", () => {
 
 test("an added Kani stub is changed", () => {
   const outcome = recordedThenEdited(null, "rust", rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn claim_keeps_invariant", "    #[kani::proof]\n    #[kani::stub(consume, claim)]\n    #[kani::unwind(2)]\n    fn claim_keeps_invariant"));
-  assertChanged(outcome, "rust", "added stub consume, claim");
+  assertChanged(outcome, "rust", "changed module proofs", "+#[kani::stub(consume, claim)]");
 });
 
-test("adding, removing or changing a harness's should_panic or unwind attribute is changed", () => {
+test("adding, removing or changing a harness's should_panic or unwind attribute is changed, and wrapping unwind in cfg_attr(kani, ...) changes only the module text", () => {
   const unwind = "    #[kani::unwind(2)]\n    fn claim_keeps_invariant";
   const edits = [
     [unwind.replace("(2)", "(1)"), "    old: kani::unwind(2)", "    new: kani::unwind(1)"],
@@ -1295,7 +1316,9 @@ test("adding, removing or changing a harness's should_panic or unwind attribute 
   }
   const removed = recordedThenEdited(rust(unwind, `    #[cfg_attr(kani, kani::should_panic)]\n${unwind}`), "rust", rust("    #[cfg_attr(kani, kani::should_panic)]\n", ""));
   assertChanged(removed, "rust", "    old: kani::should_panic kani::unwind(2)");
-  assertUnchanged(recordedThenEdited(null, "rust", rust(unwind, unwind.replace("#[kani::unwind(2)]", "#[cfg_attr(kani, kani::unwind( 2 ))]"))), "rust");
+  const wrapped = recordedThenEdited(null, "rust", rust(unwind, unwind.replace("#[kani::unwind(2)]", "#[cfg_attr(kani, kani::unwind( 2 ))]")));
+  assertChanged(wrapped, "rust", "changed module proofs", "+#[cfg_attr(kani, kani::unwind( 2 ))]");
+  assert.ok(!wrapped.out.some((line) => line.includes("changed harness")), JSON.stringify(wrapped.out));
   // Kani also reads either attribute as any argument of cfg_attr(kani, ...), and with any delimiters.
   const surface = (form) => {
     const files = models();
@@ -1306,7 +1329,7 @@ test("adding, removing or changing a harness's should_panic or unwind attribute 
   };
   const stubbed = surface("#[cfg_attr(kani, kani::stub(consume, claim), kani::unwind(2))]");
   assert.equal(stubbed["harness proofs::claim_keeps_invariant"], "kani::unwind(2)");
-  assert.ok("stub consume, claim in proofs::claim_keeps_invariant" in stubbed, JSON.stringify(stubbed));
+  assert.deepEqual(Object.keys(stubbed), ["harness proofs::claim_keeps_invariant", "harness proofs::consume_keeps_invariant", "module proofs"]);
   for (const [form, value] of [
     ["#[cfg_attr(kani, allow(unused), kani::unwind(2),)]", "kani::unwind(2)"],
     ["#[cfg_attr(kani, kani::unwind(2), allow(unused))]", "kani::unwind(2)"],
@@ -1316,9 +1339,9 @@ test("adding, removing or changing a harness's should_panic or unwind attribute 
   }
 });
 
-test("an added kani::any_where narrows like an assume and is changed", () => {
+test("an added kani::any_where in a harness module narrows like an assume and is changed", () => {
   const outcome = recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = kani::any_where(|w: &u16| *w == 1);"));
-  assertChanged(outcome, "rust", "added assume kani::any_where(|w: &u16| *w == 1)");
+  assertChanged(outcome, "rust", "changed module proofs", "+let window: u16 = kani::any_where(|w: &u16| *w == 1);");
 });
 
 test("a harness and stub written under cfg_attr(kani, ...) are recorded", () => {
@@ -1326,12 +1349,12 @@ test("a harness and stub written under cfg_attr(kani, ...) are recorded", () => 
   const removed = recordedThenEdited(wrapped, "rust", rust("    #[cfg_attr(kani, kani::proof)]\n", ""));
   assertChanged(removed, "rust", "removed harness proofs::claim_keeps_invariant");
   const stubbed = recordedThenEdited(null, "rust", rust("    #[kani::proof]\n    #[kani::unwind(2)]\n    fn claim_keeps_invariant", "    #[kani::proof]\n    #[cfg_attr(kani, kani::stub(consume, claim))]\n    #[kani::unwind(2)]\n    fn claim_keeps_invariant"));
-  assertChanged(stubbed, "rust", "added stub consume, claim");
+  assertChanged(stubbed, "rust", "changed module proofs", "+#[cfg_attr(kani, kani::stub(consume, claim))]");
 });
 
-test("an any_where with a nested turbofish is read as an assume", () => {
+test("an any_where with a nested turbofish in a harness module is changed", () => {
   const outcome = recordedThenEdited(null, "rust", rust("let window: u16 = kani::any();", "let window: u16 = kani::any_where::<Option<u16>, _>(|w| w.is_some()).unwrap();"));
-  assertChanged(outcome, "rust", "added assume kani::any_where::<Option<u16>, _>(|w| w.is_some())");
+  assertChanged(outcome, "rust", "changed module proofs", "+let window: u16 = kani::any_where::<Option<u16>, _>(|w| w.is_some()).unwrap();");
 });
 
 test("a Kani path under another crate and a precise capture record", () => {
@@ -1340,14 +1363,14 @@ test("a Kani path under another crate and a precise capture record", () => {
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
 });
 
-test("a Kani form or import the record cannot read fails the record instead of passing unrecorded", () => {
+test("a Kani form or import outside the recorded modules that the record cannot read fails the record instead of passing unrecorded", () => {
   const forms = [
     ["#[cfg(kani)]", "use kani::assume;\n#[cfg(kani)]", "use kani::assume"],
     ["#[cfg(kani)]", "use ::kani::{any, assume as given};\n#[cfg(kani)]", "use ::kani::{any, assume"],
     ["#[cfg(kani)]", "extern crate kani as k;\n#[cfg(kani)]", "extern crate kani as"],
     ["#[cfg(kani)]", "use {kani as k};\n#[cfg(kani)]", "use {kani as"],
-    ["    #[kani::unwind(2)]\n    fn claim_keeps_invariant", "    #[cfg_attr(all(kani, test), kani::stub(consume, claim))]\n    #[kani::unwind(2)]\n    fn claim_keeps_invariant", "kani::stub"],
-    ["    #[kani::unwind(2)]\n    fn claim_keeps_invariant", "    #[cfg_attr(all(kani, test), kani::unwind(1))]\n    fn claim_keeps_invariant", "kani::unwind"],
+    ["#[cfg(kani)]", "#[cfg_attr(all(kani, test), kani::stub(consume, claim))]\nfn outside() {}\n#[cfg(kani)]", "kani::stub"],
+    ["#[cfg(kani)]", "#[cfg_attr(all(kani, test), kani::unwind(1))]\nfn outside() {}\n#[cfg(kani)]", "kani::unwind"],
     ["#[cfg(kani)]", "use kani::should_panic;\n#[cfg(kani)]", "use kani::should_panic"],
   ];
   for (const [from, to, named] of forms) {
@@ -1397,8 +1420,12 @@ const harnessBody = [
 ].join("\n");
 const production = "pub fn target(n: u8) -> u8 { n }\n";
 const movedImports = "    use crate as prod;\n    use prod::*;\n";
-// The one line that such a move prints, since the added `use` could shadow a name in other code.
-const movedItems = ["  changed items in proofs", "    old: use prod::*;", "    new: use crate as prod;use prod::*;"];
+// What such a move prints, since the module wraps the old file's text and adds a use that could shadow a name in other code.
+const movedModule = [
+  "  changed module proofs", "    --- recorded", "    +++ now", "    @@ -1,4 +1,8 @@",
+  "    +#[cfg(kani)]", "    +{", "    +use crate as prod;", "     use prod::*;",
+  ...harnessBody.split("\n").map((line) => `     ${line}`), "    +}",
+];
 
 function moved(change = (body) => body, module = ["--module", "crate", "proofs"]) {
   const files = models();
@@ -1417,18 +1444,18 @@ function compared(files) {
   return { files, result, out: lines(result) };
 }
 
-test("a Kani harness moved into a module of its production file differs from its old record only by the added use", () => {
+test("a Kani harness moved into a module of its production file differs from its old record by the module wrapper and the added use", () => {
   const outcome = moved();
   assert.equal(outcome.move.status, 0, outcome.move.stdout);
   assert.deepEqual(lines(outcome.move), [`MOVED ${outcome.old} -> ${outcome.files.rust}`]);
-  assert.deepEqual(outcome.out, [`CHANGED ${outcome.files.rust}`, ...movedItems, "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(outcome.out, [`CHANGED ${outcome.files.rust}`, ...movedModule, "SUMMARY 0 unchanged, 1 changed"]);
 });
 
 test("a moved Kani harness that gains an assumption or loses a harness is changed", () => {
   const narrowed = moved((body) => body.replace("let n = inputs();", "let n = inputs(); kani::assume(n == 9);"));
-  assertChanged(narrowed, "rust", "added assume n == 9 in proofs::first");
+  assertChanged(narrowed, "rust", "changed module proofs", "kani::assume(n == 9);");
   const dropped = moved((body) => body.split("\n").filter((line) => !line.includes("fn second")).join("\n"));
-  assertChanged(dropped, "rust", "removed harness proofs::second", 'removed cover n == 0, "n in range" in proofs::second');
+  assertChanged(dropped, "rust", "removed harness proofs::second", "changed module proofs", '-#[kani::proof] #[kani::unwind(2)] fn second() { let n = inputs(); kani::cover!(n == 0, "n in range"); }');
 });
 
 test("a move without --module keeps each recorded qualified name", () => {
@@ -1453,12 +1480,12 @@ test("a move into a recorded production file compares both harness modules", () 
   writeFileSync(files.rust, `${production}${existing}#[cfg(kani)]\nmod proofs {\n${movedImports}${harnessBody}\n}\n`);
   rmSync(old);
   assert.equal(baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs").status, 0);
-  assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`, ...movedItems, "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`, ...movedModule, "SUMMARY 0 unchanged, 1 changed"]);
   edit(files.rust, "kani::assume(true);", "");
-  assertChanged(compared(files), "rust", "removed assume true in existing::third");
+  assertChanged(compared(files), "rust", "changed module existing", "-#[kani::proof] #[kani::unwind(2)] fn third() { kani::assume(true); kani::cover!(true); }");
 });
 
-test("a move into a recorded mod proofs joins the module's other items after the ones recorded there", () => {
+test("a move into a recorded mod proofs joins the two module texts, the one recorded there first", () => {
   const files = models();
   const old = join(files.dir, "verify/lib.rs");
   mkdirSync(join(files.dir, "verify"));
@@ -1470,8 +1497,45 @@ test("a move into a recorded mod proofs joins the module's other items after the
   rmSync(old);
   const move = baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs");
   assert.equal(move.status, 0, move.stdout);
-  assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`, "  changed items in proofs", "    old: use super::*;use prod::*;",
-    "    new: use crate as prod;use super::*;use prod::*;", "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(compared(files).out, [`CHANGED ${files.rust}`,
+    "  changed module proofs", "    --- recorded", "    +++ now", "    @@ -1,9 +1,10 @@",
+    "     #[cfg(kani)]", "     {", "    +use crate as prod;", "     use super::*;",
+    "     #[kani::proof] #[kani::unwind(2)] fn third() { kani::assume(true); kani::cover!(true); }",
+    "    -}", "     use prod::*;", ...harnessBody.split("\n").map((line) => `     ${line}`), "    +}",
+    "SUMMARY 0 unchanged, 1 changed"]);
+});
+
+test("a move that nests a recorded module in a recorded mod proofs still compares the nested module's own text", () => {
+  for (const narrow of [false, true]) {
+    const files = models();
+    const old = join(files.dir, "verify/lib.rs");
+    mkdirSync(join(files.dir, "verify"));
+    const inner = "mod inner {\n    #[kani::proof]\n    fn check() {\n        let n: u8 = kani::any();\n        kani::assume(n < 10);\n    }\n}\n";
+    writeFileSync(old, inner);
+    const third = "    #[kani::proof] fn third() {}\n";
+    writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${third}}\n`);
+    assert.equal(baseline(files.dir, "record", files.record, old, files.rust).status, 0);
+    const moved = inner.replace(/^(?=.)/gm, "    ").replace("n < 10", narrow ? "n < 5" : "n < 10");
+    writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${third}${moved}}\n`);
+    rmSync(old);
+    assert.equal(baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs").status, 0);
+    const outcome = compared(files);
+    if (narrow) assertChanged(outcome, "rust", "  changed module proofs::inner", "-kani::assume(n < 10);", "+kani::assume(n < 5);");
+    else assertUnchanged(outcome, "rust");
+  }
+});
+
+test("a move that re-indents a multi-line string literal shows the changed value in the module diff", () => {
+  const files = models();
+  const old = join(files.dir, "verify/lib.rs");
+  mkdirSync(join(files.dir, "verify"));
+  const harness = '#[kani::proof]\nfn check() {\n    let s = "ab\n    cd";\n    assert!(s.len() == 9);\n}\n';
+  writeFileSync(old, harness);
+  assert.equal(baseline(files.dir, "record", files.record, old).status, 0);
+  writeFileSync(files.rust, `${production}#[cfg(kani)]\nmod proofs {\n${harness.replace(/^(?=.)/gm, "    ")}}\n`);
+  rmSync(old);
+  assert.equal(baseline(files.dir, "move", files.record, old, files.rust, "--module", "crate", "proofs").status, 0);
+  assertChanged(compared(files), "rust", "changed module proofs", '-    cd";', '+        cd";');
 });
 
 test("a move of an unrecorded file or into another kind of model is a usage error", () => {
@@ -1493,7 +1557,7 @@ test("a move --module of a recorded item that is not a Kani item fails, names th
   const before = readFileSync(files.record, "utf8");
   const result = baseline(files.dir, "move", files.record, files.rust, join(files.dir, "other.rs"), "--module", "crate", "inner");
   assert.equal(result.status, 1);
-  assert.deepEqual(lines(result), ["FAIL baseline: cannot rename the recorded item 'edited by hand', which is not a Kani harness, assume, cover or stub"]);
+  assert.deepEqual(lines(result), ["FAIL baseline: cannot rename the recorded item 'edited by hand', which is not a Kani harness, module, assume, cover or stub"]);
   assert.equal(result.stderr, "");
   assert.equal(readFileSync(files.record, "utf8"), before);
 });
@@ -1511,7 +1575,7 @@ test("a record in an earlier format is refused by compare, record and move", () 
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   const current = JSON.parse(readFileSync(files.record, "utf8"));
   const moved = join(files.dir, "moved.rs");
-  for (const format of [1, 2]) {
+  for (const format of [1, 2, 3]) {
     const older = JSON.stringify({ ...current, format });
     writeFileSync(files.record, older);
     for (const args of [["compare", files.record], ["record", files.record, files.rust], ["move", files.record, files.rust, moved]]) {
@@ -1535,7 +1599,7 @@ test("an unknown extension and a missing record file are usage errors", () => {
   assert.equal(baseline(files.dir, "frobnicate").status, 2);
 });
 
-test("a Rust helper body starts after const arguments and braced type macros in its signature", () => {
+test("a helper narrowed beside a harness is changed when its signature holds const arguments or a braced type macro", () => {
   const prefix = [
     "struct Token<const N: usize> { ok: bool }",
     "trait Limit<const N: usize> {}",
@@ -1551,13 +1615,13 @@ test("a Rust helper body starts after const arguments and braced type macros in 
     const setup = ({ rust: path }) => writeFileSync(path,
       prefix + "\n" + signature + " { Token { ok: true } }\n#[kani::proof] fn run() { assert!(input().ok); } }\n");
     assertChanged(recordedThenEdited(setup, "rust", rust("Token { ok: true }", "Token { ok: false }")),
-      "rust", "changed body proofs::input");
+      "rust", "changed module proofs", `+${signature} { Token { ok: false } }`);
   }
 });
 
-test("a never-returning Rust helper's block is recorded", () => {
+test("a never-returning helper narrowed beside a harness is changed", () => {
   const setup = ({ rust: path }) => writeFileSync(path,
     "#[cfg(kani)] mod proofs { fn stop() -> ! { panic!(\"stop\") } #[kani::proof] fn run() { kani::cover!(true); } }\n");
   assertChanged(recordedThenEdited(setup, "rust", rust('panic!("stop")', "loop {}")),
-    "rust", "changed body proofs::stop");
+    "rust", "changed module proofs", "fn stop() -> ! { loop {} }");
 });

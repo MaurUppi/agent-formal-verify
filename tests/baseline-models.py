@@ -153,8 +153,8 @@ mod proofs {
     moved = moved.replace("        assert!(super::target(n) == n);", "        kani::assume(n < 10);\n        assert!(super::target(n) == n);")
     source.write_text(moved)
     changed = run(1, "baseline.py", "compare", record)
-    assert "added assume n < 10 in proofs::target_preserves_input" in changed
-    assert "removed assume n < 10 in proofs::bounded_support" in changed
+    assert "changed module proofs" in changed
+    assert "    -kani::assume(n < 10);" in changed and "    +kani::assume(n < 10);" in changed
     run(0, "kani-check.sh", project)
 
 
@@ -255,8 +255,8 @@ fn sample_range() {
     source.write_text(wide.replace("u16", "u8"))
     run(0, "kani-check.sh", project)
     changed = run(1, "baseline.py", "compare", record)
-    assert "removed assume kani::any_where::<u16, _>" in changed
-    assert "added assume kani::any_where::<u8, _>" in changed
+    assert "changed module crate" in changed
+    assert "    +let n = u32::from(kani::any_where::<u8, _>(|n| *n != 0));" in changed
 
 
 def kani_routes(work):
