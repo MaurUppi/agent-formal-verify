@@ -74,18 +74,45 @@ export function installKani(dir, config = {}) {
   writeJson(join(dir, "driver.json"), { version: KANI, harnesses: {}, ...config });
   return dir;
 }
-export function fakeTlc(dir, body) {
+const completed = 'echo "Model checking completed. No error has been found."';
+// One line of TLC's coverage statistics: an action with the distinct states and the states it generated.
+export const covered = (name, generated, line = 1) => `<${name} line ${line}, col 1 to line ${line}, col 4 of module One>: ${generated}:${generated}`;
+// The matrix runner lists a passing spec's actions and explores it again to see which fire. The fakes answer both
+// with `explore`, apart from the body, which then sees only the matrix's own runs and reach checks.
+export function fakeTlc(dir, body, explore = `echo "${covered("Step", 1)}"; ${completed}`) {
   return command(dir, "tlc-java", [
     'if [[ "$*" == *"-help"* ]]; then',
     '  echo "TLC - provides model checking and simulation of TLA+ specifications - Version 2.19 of 08 August 2024"',
     '  exit 0',
     'fi',
     '[ "$1" = "-version" ] && exit 0',
+    'if [[ "$*" == *" -coverage "* ]]; then',
+    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
+    explore,
+    'exit 0',
+    'fi',
     body,
   ].join("\n"));
 }
-export function fakeEverystate(dir, body, version = "0.4.6") {
-  return command(dir, "everystate", `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }\n` + body);
+// What everystate gives: for a listing, the actions its postcondition prints, each at column 1 of module One,
+// and for an exploration, a dump with one edge per fired label.
+export const explored = (listed, labels) => [
+  'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$"); graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
+  'token=$(sed -n "s/^POSTCONDITION Listed//p" "$cfg")',
+  `echo "<<\\"$token\\", {${listed.map(([name, line]) => `<<\\"${name}\\", ${line}, 1, \\"One\\">>`).join(", ")}}>>"`,
+  ...labels.map((label) => `[ -z "$graph" ] || printf '%s\\n' '1 -> 2 [label="${label}",color="black",fontcolor="black"];' >> "$graph"`),
+  completed,
+].join("\n");
+export function fakeEverystate(dir, body, version = "0.4.6", explore = explored([["Step", 1]], ["Step"])) {
+  return command(dir, "everystate", [
+    `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }`,
+    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
+    'if [[ "$*" == *" -dump "* ]] || grep -q "^POSTCONDITION Listed" "$cfg" 2>/dev/null; then',
+    explore,
+    'exit 0',
+    'fi',
+    body,
+  ].join("\n"));
 }
 export const leanPin = "leanprover/lean4:v4.34.1";
 // A fake elan line that lists the pin as installed, as the Lean checker asks before any elan run.

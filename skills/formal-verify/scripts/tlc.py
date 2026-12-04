@@ -19,6 +19,13 @@ Matrix file, one directive per line (# starts a comment):
                               line stands in it; refused, with no symmetry applied, in a
                               section that checks a PROPERTY or PROPERTIES
   run <label> | <Name=Value ...>   one TLC run with those CONSTANTS
+  unfired <Action>            exempts an action of the spec above from the check below
+
+After the runs, the runner checks that every action of each spec fired in some
+run: it lists the actions of each run, then explores runs again, smallest first
+and without their checks, until each action has fired. A FAIL line names one
+that none fired. A spec with a run that failed or that the label filter left out
+gets no verdict.
 
 A malformed directive prints a FAIL line and the runner goes on to the next.
 A line that could change the cfg beyond itself stops the runner before any run
@@ -95,6 +102,13 @@ IDENTIFIER = re.compile(r"(?!WF_|SF_)[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*")
 # A constant's value split as both engines' cfg readers split it here: a closed string, a word, or one other character.
 VALUE_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[A-Za-z0-9_]+|.', re.DOTALL)
 COMMENT_OPENERS = ("(*", "\\*")
+# An action as an engine names it, such as Claim or Instance!Step.
+ACTION_NAME = re.compile(r"[A-Za-z0-9_]+(?:![A-Za-z0-9_]+)*")
+# One action of TLC's coverage statistics: its name, the line of its definition, the line of the expression TLC splits
+# off when the action is not a whole definition, and the number of states it generated.
+TLC_COVERAGE = re.compile(r"<(\S+) line (\d+), col \d+ to line \d+, col \d+ of module [^ >]+(?: \((\d+) \d+ \d+ \d+\))?>: [\d,]+:([\d,]+)")
+# One edge of a dot dump with action labels, whose label is the action's name and any arguments.
+DOT_EDGE = re.compile(r'-?\d+ -> -?\d+ \[label="((?:[^"\\]|\\.)*)"')
 # Text whose every double quote opens a string that a later quote closes, where a backslash escapes the next character.
 CLOSED_STRINGS = re.compile(r'(?:[^"]|"(?:[^"\\]|\\.)*")*')
 
@@ -126,6 +140,11 @@ class Reach:
 @dataclass(frozen=True)
 class Symmetry:
     operator: str
+
+
+@dataclass(frozen=True)
+class Unfired:
+    action: str
 
 
 @dataclass(frozen=True)
@@ -260,6 +279,14 @@ def _directives(lines):
             else:
                 problem = name_problem(rest)
                 yield Rejected(number, f"symmetry operator '{rest}' {problem}") if problem else Symmetry(rest)
+        elif keyword == "unfired":
+            # The name only picks an action out of the engine's own list, so it never reaches the cfg.
+            if not seen_spec:
+                yield Malformed(f"unfired '{rest}' before any spec line")
+            elif not ACTION_NAME.fullmatch(rest):
+                yield Malformed(f"malformed unfired '{rest}': expected unfired <Action>")
+            else:
+                yield Unfired(rest)
         elif keyword == "run":
             label, bar, constants = rest.partition("|")
             if not bar:
@@ -305,6 +332,33 @@ def _read_progress(log_path, offset, partial):
 EVERYSTATE_VERSION = re.compile(r"^everystate (\d+)\.(\d+)\.(\d+)$")
 
 
+@dataclass(frozen=True)
+class Exploration:
+    """How an engine run without checks ended, and what it showed about the actions.
+
+    listed holds a (name, line, quantified) for each step of a listing, quantified when the step starts at an
+    existential quantifier. fired holds the names of the actions an exploration saw take a step.
+    """
+    status: int
+    log: str
+    timed_out: bool
+    listed: frozenset = frozenset()
+    fired: frozenset = frozenset()
+
+
+def _coverage(log):
+    """Return the (name, defined line, split line or None, states generated) of each action in TLC's coverage statistics."""
+    return [match.groups() for match in map(TLC_COVERAGE.match, log.split("\n")) if match]
+
+
+def _quantified(source, line, column):
+    """Whether the module at source holds an existential quantifier at line and column; False for a module it cannot read."""
+    if not source.is_file():
+        return False
+    text = source.read_text(encoding="utf-8", errors="replace").split("\n")
+    return line <= len(text) and text[line - 1][column - 1:].startswith(("\\E", "\\exists"))
+
+
 class _Engine:
     """Shared timeout, worker, disk-warning and watched-run logic for TLA+ engines."""
     name = "TLC"
@@ -312,12 +366,26 @@ class _Engine:
     summary_suffix = ""
     label = ""
     ready_line = ""
+    # The most distinct states a run may hold for the runner to explore it again for its actions, or None for any number.
+    explore_limit = None
 
     def __init__(self):
         timeout_raw = os.environ.get("TLC_TIMEOUT", "").strip() or DEFAULT_TIMEOUT
         self.limit, self.timeout_seconds = runner.parse_limit("TLC_TIMEOUT", timeout_raw, "run time limit", "sixty minutes")
         self.workers = os.environ.get("TLC_WORKERS") or "auto"
         self._warned_disk = False
+
+    def _run_listing(self, directory, module, config, token, definitions, progress_label, options=()):
+        """Run module through a wrapper named token whose state constraint nothing satisfies, so it explores no further than Init.
+
+        definitions are more lines of the wrapper, which may use the operators of the TLC module under the name TLC<token>.
+        """
+        (directory / f"{token}.tla").write_text(
+            f"---- MODULE {token} ----\nEXTENDS {module}\nLOCAL TLC{token} == INSTANCE TLC\n"
+            # "=" needs no module, where "<" would need Naturals, which the spec may not extend. Levels start at 1.
+            f'NoStates{token} == TLC{token}!TLCGet("level") = 0\n{definitions}====\n', encoding="utf-8")
+        return self.run(directory, token, f"{config}CONSTRAINT NoStates{token}\n", reach=True, workers=self.workers,
+                        progress_label=progress_label, options=options)
 
     def preflight(self):
         """Check, before setup reports the engine ready, what its version probe cannot show; nothing by default."""
@@ -428,7 +496,21 @@ class Tlc(_Engine):
             self._warned_disk = True
             self.run(directory, "Preflight", "INIT Init\nNEXT Next\n", reach=False, workers="1")
 
-    def run(self, directory, module, config, reach, workers=None, progress_label=""):
+    def list_actions(self, directory, module, config, progress_label):
+        """List module's actions under config, which holds no checks. TLC lists no step quantified over an empty set."""
+        status, log, timed_out = self._run_listing(directory, module, config, f"Actions{uuid.uuid4().hex}", "", progress_label,
+                                                   options=("-coverage", "1"))
+        listed = frozenset((name, int(split or defined), False) for name, defined, split, _ in _coverage(log))
+        return Exploration(status, log, timed_out, listed=listed)
+
+    def fired_actions(self, directory, module, config, progress_label):
+        """Explore module's states under config, which holds no checks, and return the actions that fired."""
+        status, log, timed_out = self.run(directory, module, config, reach=True, workers=self.workers,
+                                          progress_label=progress_label, options=("-coverage", "1"))
+        fired = frozenset(name for name, _, _, generated in _coverage(log) if generated.strip("0,"))
+        return Exploration(status, log, timed_out, fired=fired)
+
+    def run(self, directory, module, config, reach, workers=None, progress_label="", options=()):
         """Run TLC on module in directory with config; return (exit_status, log, timed_out)."""
         log = directory / "tlc.log"
         (directory / "MC.cfg").write_text(config, encoding="utf-8")
@@ -437,7 +519,7 @@ class Tlc(_Engine):
         java_tmp = directory / "java"
         java_tmp.mkdir(exist_ok=True)
         command = [self.java, "-XX:+UseParallelGC", f"-Djava.io.tmpdir={java_tmp}", "-cp", self.jar, "tlc2.TLC", "-workers", chosen_workers,
-                   *(["-deadlock"] if reach else []), "-cleanup", "-metadir", str(directory / "states"),
+                   *(["-deadlock"] if reach else []), "-cleanup", "-metadir", str(directory / "states"), *options,
                    "-config", str(directory / "MC.cfg"), str(directory / f"{module}.tla")]
         status, output, timed_out = self._run_watched(command, log, progress_label)
         # TLC's fingerprint set is an RMI object, so every run exports it on a local port, even on one machine.
@@ -452,6 +534,8 @@ class Everystate(_Engine):
     """The native everystate engine, checked once. Nothing here downloads it."""
     name = "everystate"
     log_tag = "everystate"
+    # everystate builds a dump in memory: at 458,000 distinct states it took 2 GB and 24 times the run's own time.
+    explore_limit = 500_000
     min_version = (0, 4, 6)
     min_version_text = "0.4.6"
     release = "https://github.com/mattzcarey/everystate/releases/tag/v0.4.6"
@@ -486,7 +570,37 @@ class Everystate(_Engine):
         self.summary_suffix = f" ({self.label})"
         self.ready_line = f"READY everystate {self.version} {self.resolved_binary}"
 
-    def run(self, directory, module, config, reach, workers=None, progress_label=""):
+    def list_actions(self, directory, module, config, progress_label):
+        """List module's actions under config, which holds no checks, as a postcondition prints TLCGet("spec").actions.
+
+        everystate lists a step quantified over an empty set at the quantifier itself, under the name of the operator around it.
+        """
+        token = f"Actions{uuid.uuid4().hex}"
+        tuples = f'<<a.name, a.location.beginLine, a.location.beginColumn, a.location.module>> : a \\in TLC{token}!TLCGet("spec").actions'
+        definitions = f'Listed{token} == TLC{token}!PrintT(<<"{token}", {{{tuples}}}>>)\n'
+        status, log, timed_out = self._run_listing(directory, module, f"{config}POSTCONDITION Listed{token}\n", token, definitions,
+                                                   progress_label)
+        listed = frozenset(
+            (name, int(number), _quantified(directory / f"{source}.tla", int(number), int(column)))
+            for line in log.split("\n") if line.startswith(f'<<"{token}", ')
+            for name, number, column, source in re.findall(r'<<"([^"]+)", (\d+), (\d+), "([^"]+)">>', line))
+        return Exploration(status, log, timed_out, listed=listed)
+
+    def fired_actions(self, directory, module, config, progress_label):
+        """Explore module's states under config, which holds no checks, and return the actions that fired.
+
+        everystate counts no coverage, so the labels of a dump's edges name the actions that fired.
+        """
+        graph = directory / "graph.dot"
+        status, log, timed_out = self.run(directory, module, config, reach=True, workers=self.workers,
+                                          progress_label=progress_label, options=("-dump", "dot,actionlabels", str(graph)))
+        fired = frozenset()
+        if graph.is_file():
+            with graph.open(encoding="utf-8", errors="replace") as stream:
+                fired = frozenset(match[1].partition("(")[0] for match in map(DOT_EDGE.match, stream) if match)
+        return Exploration(status, log, timed_out, fired=fired)
+
+    def run(self, directory, module, config, reach, workers=None, progress_label="", options=()):
         """Run everystate on module in directory with config; return (exit_status, log, timed_out)."""
         log = directory / "tlc.log"
         (directory / "MC.cfg").write_text(config, encoding="utf-8")
@@ -496,6 +610,7 @@ class Everystate(_Engine):
             self.binary, "-workers", chosen_workers,
             *(["-deadlock"] if reach else []),
             "-lncheck", "final",
+            *options,
             "-config", str(directory / "MC.cfg"),
             str(directory / f"{module}.tla"),
         ]
@@ -521,6 +636,7 @@ class Outcome(Enum):
     INCOMPLETE = "incomplete"
     NO_RUN = "no run"
     MALFORMED = "malformed"
+    NOTE = "note"
 
 
 @dataclass(frozen=True)
@@ -550,6 +666,8 @@ class Result:
 
     detail is the text printed after the label; states and violation hold what callers count and match on.
     symmetry is the operator of the section's symmetry line that the run used, or "".
+    kind is "actions" for a spec's line on whether its actions fired, "action" for one that never did, whose name
+    operator holds, and "" for a run or reach check.
     """
     outcome: Outcome
     name: str = ""
@@ -564,6 +682,7 @@ class Result:
     duration_s: float = 0.0
     trace: tlc_trace.Trace | None = None
     symmetry: str = ""
+    kind: str = ""
 
     @property
     def under_symmetry(self):
@@ -588,10 +707,13 @@ class _Section:
         self.spec = spec
         self.properties = set()
         self.reaches = set()
+        self.unfired = []
         self.tasks = []
         checks, reaches, runs, symmetries = [], [], [], []
         for directive in directives:
-            if isinstance(directive, Check):
+            if isinstance(directive, Unfired):
+                self.unfired.append(directive.action)
+            elif isinstance(directive, Check):
                 checks.append(directive)
                 self.properties.update(directive.names)
             elif isinstance(directive, Reach):
@@ -651,6 +773,11 @@ class MatrixPlan:
     @property
     def specs(self):
         return [section.spec for section in self._sections if section.spec is not None]
+
+    @property
+    def unfired(self):
+        """The (spec, action) of each unfired line."""
+        return [(section.spec, action) for section in self._sections for action in section.unfired]
 
     def checked_tasks(self):
         """A baseline needs every task to be resolved, including every reach."""
@@ -761,6 +888,9 @@ def detects(found, detector, temporal):
 def render(result):
     """Return the lines the matrix runner prints for one result."""
     name, label, operator, under = result.name, result.label, result.operator, result.under_symmetry
+    if result.kind:
+        subject = f"action {operator}" if result.kind == "action" else "actions"
+        return [f"{result.outcome.value.upper()} {name} {subject}: {result.detail}"]
     head = {
         Outcome.PASS: f"PASS {name} {label} {result.detail}{under}",
         Outcome.FAIL: f"FAIL {name} {label}{under}: {result.detail}",
@@ -780,6 +910,100 @@ def reduced_trace(log):
     return lines if lines is not None else [line for line in log.split("\n") if line.strip()][-40:]
 
 
+def _copy_modules(spec, directory, source=None):
+    """Copy the modules beside spec into directory, with source in place of spec's own text when given."""
+    for module in spec.parent.glob("*.tla"):
+        dest = directory / module.name
+        if source is not None and module.name == spec.name:
+            dest.write_text(source, encoding="utf-8")
+        else:
+            dest.write_bytes(module.read_bytes())
+
+
+def _config(task):
+    """Return the cfg of a task, without its checks."""
+    constants = "".join(f"  {name} = {value}\n" for name, value in task.run.bindings)
+    config = f"CONSTANTS\n{constants}SPECIFICATION Spec\n"
+    if task.symmetry:
+        config += f"SYMMETRY {task.symmetry}\n"
+    if not task.check_deadlock:
+        config += "CHECK_DEADLOCK FALSE\n"
+    return config
+
+
+def _at(lines):
+    return f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, sorted(lines)))}"
+
+
+def _without_checks(explore, matrix_dir, task, work):
+    """Call explore on a copy of a run's modules with the run's cfg but none of its checks, none of which restricts the states."""
+    name = Path(task.spec).name.removesuffix(".tla")
+    directory = Path(tempfile.mkdtemp(prefix="actions.", dir=work))
+    try:
+        _copy_modules(matrix_dir / task.spec, directory)
+        return explore(directory, name, _config(replace(task, check_deadlock=False)), f"{name} actions {task.run.label}")
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def action_verdicts(checker, matrix_dir, runs, exempt, work):
+    """Return the results on whether each action of one spec fired in some run, but for those exempt names.
+
+    runs holds the spec's passing (task, distinct states) pairs. Each lists its actions first, since a step quantified
+    over a constant set shows only in the runs whose set holds a value. They are then explored smallest first until
+    every listed action has fired. everystate also lists a quantifier over an empty set, as a step at the quantifier,
+    so a step that starts at a quantifier is judged only when every run lists it.
+    """
+    ordered = sorted(runs, key=lambda entry: entry[1])
+    name = Path(ordered[0][0].spec).name.removesuffix(".tla")
+
+    def verdict(outcome, detail):
+        return [Result(outcome, name, detail=detail, kind="actions")]
+
+    def failure(task, seen):
+        if not seen.timed_out and not seen.status and "No error has been found" in seen.log:
+            return None
+        error = next((line for line in seen.log.split("\n") if line.startswith("Error:")), f"{checker.name} exited {seen.status}")
+        reason = f"{checker.name} timed out after {checker.limit}" if seen.timed_out else error
+        return verdict(Outcome.FAIL, f"not collected in run '{task.run.label}': {reason}")
+
+    limit = checker.explore_limit
+    if limit and ordered[0][1] > limit:
+        return verdict(Outcome.NOTE, f"not checked, every run holds more than {limit} states; use TLC_ENGINE=tlc")
+    listings = []
+    for task, _ in ordered:
+        seen = _without_checks(checker.list_actions, matrix_dir, task, work)
+        if failed := failure(task, seen):
+            return failed
+        listings.append(seen.listed)
+    in_every_run = frozenset.intersection(*listings)
+    actions = {}
+    for step in frozenset.union(*listings):
+        action, line, quantified = step
+        if not quantified or step in in_every_run:
+            actions.setdefault(action, set()).add(line)
+    if not actions:
+        return verdict(Outcome.NOTE, f"not checked, {checker.name} listed none")
+    pending = actions.keys() - exempt
+    for task, states in ordered:
+        if not pending or (limit and states > limit):
+            break
+        seen = _without_checks(checker.fired_actions, matrix_dir, task, work)
+        if failed := failure(task, seen):
+            return failed
+        pending -= seen.fired
+    if not pending:
+        notes = [f"unfired exempts {', '.join(sorted(exempt))}"] if exempt else []
+        notes += [f"steps that share the name {action} ({_at(at)}) count as one action" for action, at in sorted(actions.items()) if len(at) > 1]
+        return verdict(Outcome.PASS, "; ".join(["every action fired in some run", *notes]))
+    if limit and ordered[-1][1] > limit:
+        names = ", ".join(f"{action} ({_at(actions[action])})" for action in sorted(pending))
+        return verdict(Outcome.NOTE, f"not decided for {names}; {checker.name} explores again only runs of up to {limit} states; "
+                                     "use TLC_ENGINE=tlc")
+    return [Result(Outcome.FAIL, name, operator=action, detail=f"never fired in any run ({_at(actions[action])})", kind="action")
+            for action in sorted(pending)]
+
+
 def run_task(checker, matrix_dir, task, work, source=None, traces=False):
     """Execute a resolved matrix task, optionally replacing its spec in the private run directory.
 
@@ -794,18 +1018,8 @@ def run_task(checker, matrix_dir, task, work, source=None, traces=False):
         return Result(Outcome.MISSING, name, run.label, detail=spec, constants=run_constants, checks=run_checks)
     directory = Path(tempfile.mkdtemp(prefix="run.", dir=work))
     try:
-        for module in (matrix_dir / spec).parent.glob("*.tla"):
-            dest = directory / module.name
-            if source is not None and module.name == Path(spec).name:
-                dest.write_text(source, encoding="utf-8")
-            else:
-                dest.write_bytes(module.read_bytes())
-        constants = "".join(f"  {name} = {value}\n" for name, value in run.bindings)
-        config = f"CONSTANTS\n{constants}SPECIFICATION Spec\n"
-        if task.symmetry:
-            config += f"SYMMETRY {task.symmetry}\n"
-        if not task.check_deadlock:
-            config += "CHECK_DEADLOCK FALSE\n"
+        _copy_modules(matrix_dir / spec, directory, source)
+        config = _config(task)
         engine_name = getattr(checker, "name", "TLC")
         if not operator:
             start = time.monotonic()
@@ -876,23 +1090,31 @@ class Runner:
 
     def __init__(self, tlc, matrix_dir, only, emit, work, keep_results=False):
         self.tlc, self.matrix_dir, self.only, self.emit, self.work = tlc, matrix_dir, only, emit, work
-        self.runs_total = self.passed = self.states = self.reach_total = self.reached = 0
+        self.runs_total = self.passed = self.states = self.reach_total = self.reached = self.never_fired = 0
         self.failed = False
         # Only the HTML report reads the results and their traces.
         self.results = [] if keep_results else None
+        # For check_actions: each spec's passing runs, and what keeps a spec or the whole matrix without a verdict.
+        self.passing = {}
+        self.unjudged = set()
+        self.malformed = False
 
     def report(self, result):
         if self.results is not None:
             self.results.append(result)
-        self.failed |= result.outcome not in (Outcome.PASS, Outcome.WITNESS)
+        self.failed |= result.outcome not in (Outcome.PASS, Outcome.WITNESS, Outcome.NOTE)
         self.emit(result)
 
     def check(self, task):
         if isinstance(task, Result):
             self.reach_total += task.outcome is Outcome.NO_RUN
+            self.malformed |= task.outcome is Outcome.MALFORMED
             self.report(task)
             return
+        spec = (self.matrix_dir / task.spec).resolve()
         if self.only not in task.run.label:
+            if not task.reach:
+                self.unjudged.add(spec)
             return
         if task.reach:
             self.reach_total += 1
@@ -902,9 +1124,26 @@ class Runner:
         if result.outcome is Outcome.PASS:
             self.passed += 1
             self.states += result.states
+            self.passing.setdefault(spec, {})[task.run.bindings, task.symmetry] = (task, result.states)
         elif result.outcome is Outcome.WITNESS:
             self.reached += 1
+        elif not task.reach:
+            self.unjudged.add(spec)
         self.report(result)
+
+    def check_actions(self, unfired):
+        """Report whether each action fired, for each spec whose runs all ran and passed; unfired holds (spec, action) exemptions."""
+        if self.malformed:
+            return
+        exempt = {}
+        for spec, action in unfired:
+            exempt.setdefault((self.matrix_dir / spec).resolve(), set()).add(action)
+        for spec, runs in self.passing.items():
+            if spec in self.unjudged:
+                continue
+            for result in action_verdicts(self.tlc, self.matrix_dir, list(runs.values()), exempt.get(spec, set()), self.work):
+                self.never_fired += result.kind == "action"
+                self.report(result)
 
 
 REPORT_REMEDY = "set it to a file in an existing directory that you can write to, or unset it to write no report"
@@ -978,6 +1217,7 @@ def main():
                                keep_results=report_path is not None)
         for task in plan:
             matrix_runner.check(task)
+        matrix_runner.check_actions(plan.unfired)
     if matrix_runner.runs_total == 0:
         matching = f"matching '{only}' " if only else ""
         print(f"FAIL no run {matching}in {matrix}")
@@ -985,7 +1225,9 @@ def main():
     summary = f"SUMMARY {matrix_runner.passed} of {matrix_runner.runs_total} runs passed"
     if matrix_runner.reach_total:
         summary += f", {matrix_runner.reached} of {matrix_runner.reach_total} reach checks passed"
-    summary_line = f"{summary}, {matrix_runner.states} distinct states in total{checker.summary_suffix}"
+    count = matrix_runner.never_fired
+    never = f", {count} action{'s' if count > 1 else ''} never fired" if count else ""
+    summary_line = f"{summary}, {matrix_runner.states} distinct states in total{never}{checker.summary_suffix}"
     print(summary_line)
     if report_path is not None:
         import tlc_report

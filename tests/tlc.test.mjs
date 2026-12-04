@@ -561,7 +561,7 @@ test("the matrix runner reports the final state count, not a progress line's", (
     'echo "Model checking completed. No error has been found."',
     'echo "274591352 states generated, 91733851 distinct states found, 0 states left on queue."',
   ].join("\n"));
-  assert.equal(matrix().stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=450 91733851 distinct states found\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
+  assert.equal(matrix().stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=450 91733851 distinct states found\nPASS One actions: every action fired in some run\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
 });
 
 test("the matrix runner totals the passing runs and their state counts", () => {
@@ -837,6 +837,8 @@ test("a symmetry line adds SYMMETRY to each run and reach check of its section, 
     "PASS One second 4 distinct states found under symmetry Perms",
     "PASS One reach Full first under symmetry Perms: shortest trace 2 states (1 transitions)",
     "PASS Two third 4 distinct states found",
+    "PASS One actions: every action fired in some run",
+    "PASS Two actions: every action fired in some run",
     "SUMMARY 3 of 3 runs passed, 1 of 1 reach checks passed, 12 distinct states in total",
     "",
   ].join("\n"));
@@ -1144,7 +1146,7 @@ test("long TLC runs forward elapsed time and Progress updates to stderr without 
   };
   const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
+  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nPASS One actions: every action fired in some run\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
   assert.match(result.stderr, /\[tlc\] One n=1: \d+s elapsed: Progress\(42\)/);
   const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
   assert.equal(silent.status, 0, silent.stdout);
@@ -1531,7 +1533,7 @@ test("everystate timeouts stop the binary, report everystate in messages, and fo
     env: { ...process.env, TLC_ENGINE: "everystate", EVERYSTATE: progressEs, JAVA: join(dir, "no-such-java") },
   });
   assert.equal(streamed.status, 0, streamed.stderr + streamed.stdout);
-  assert.equal(streamed.stdout, "ENGINE everystate 0.4.6\nPASS One n=1 200 distinct states found\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
+  assert.equal(streamed.stdout, "ENGINE everystate 0.4.6\nPASS One n=1 200 distinct states found\nPASS One actions: every action fired in some run\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
   assert.match(streamed.stderr, /\[everystate\] One n=1: \d+s elapsed: Progress\(9\)/);
 });
 
