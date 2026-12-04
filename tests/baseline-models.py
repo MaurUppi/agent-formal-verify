@@ -292,6 +292,11 @@ def kani_compiled(work):
     manifest = crate / "Cargo.toml"
     manifest.write_text(manifest.read_text().replace('default = ["proofs"]', "default = []"))
     assert "  not compiled harness check\n" in run(1, "baseline.py", "compare", record)
+    # When the binary's declaration goes and the library loads the file a second time, Kani names that copy again::check.
+    crate, record = recorded("swapped", {"lib.rs": "mod proofs;\n", "main.rs": "mod proofs;\nfn main() {}\n"}, "proofs.rs", 2)
+    (crate / "src/main.rs").write_text("fn main() {}\n")
+    (crate / "src/lib.rs").write_text('mod proofs;\n#[path = "proofs.rs"]\nmod again;\n')
+    assert "  compiled harness check as again::check instead of proofs::check\n" in run(1, "baseline.py", "compare", record)
     # A file that no target loads compiles nowhere, so it is recorded and compared as not checked against Kani.
     orphan, record = work / "orphan", work / "orphan.json"
     write_crate(orphan, {"lib.rs": "", "proofs.rs": HARNESS})
