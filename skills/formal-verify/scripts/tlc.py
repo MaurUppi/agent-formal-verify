@@ -1013,6 +1013,11 @@ def _named(steps, spec):
     return ", ".join(f"{name} ({_at(places, spec)})" for name, places in _by_name(steps))
 
 
+def _alike(steps):
+    """Return the steps that an exploration cannot tell from another one among steps."""
+    return frozenset(step for step in steps if sum(other.seen_as == step.seen_as for other in steps) > 1)
+
+
 def _without_checks(explore, matrix_dir, task, work):
     """Call explore on a copy of a run's modules with the run's cfg but none of its checks, none of which restricts the states."""
     name = Path(task.spec).name.removesuffix(".tla")
@@ -1073,13 +1078,13 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
         if failed := failure(task, seen):
             return failed
         unseen = frozenset(step for step in unseen if step.seen_as not in seen.fired)
-    alike = frozenset(step for step in listed if sum(other.seen_as == step.seen_as for other in listed) > 1)
     # A real step is missing from a run only where a quantifier around it is over an empty set, and that run then
-    # lists a step at that quantifier, which cannot fire. So a step that never fired stands for an empty set when
-    # some run without it lists no doubtful step but ones that fired under a name of their own.
-    maybe_empty = doubtful & (unseen | alike)
-    unproven = [step for step in unseen & doubtful if step.name not in exempt
-                and all(listing & maybe_empty for listing in listings if step not in listing)]
+    # lists a step at that quantifier, which cannot fire. So a doubtful step stands for an empty set when some run
+    # without it lists no doubtful step but ones that fired under a name of their own.
+    maybe_empty = doubtful & (unseen | _alike(listed))
+    empty = frozenset(step for step in doubtful
+                      if any(not listing & maybe_empty for listing in listings if step not in listing))
+    unproven = [step for step in (unseen & doubtful) - empty if step.name not in exempt]
     failing = unseen & judged
     capped = bool(failing and limit and ordered[-1][1] > limit)
     undecided = []
@@ -1092,7 +1097,8 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
     if merged := [step for step in listed - doubtful - unseen if step.merged]:
         undecided.append(f"the steps that TLC counts together as {_named(merged, name)}, as it does all that an INSTANCE brings in; "
                          "use TLC_ENGINE=everystate")
-    if shared := [step for step in (judged | doubtful) - unseen if step in alike and step.name not in exempt]:
+    # A step that stands for an empty set cannot fire, so it hides no other step of its name.
+    if shared := [step for step in (_alike(listed - empty) & (judged | doubtful)) - unseen if step.name not in exempt]:
         undecided.append(f"each step named {_named(shared, name)}, as {checker.name} reports only the name; "
                          "use TLC_ENGINE=tlc or give each step its own operator")
     results = [] if capped else [

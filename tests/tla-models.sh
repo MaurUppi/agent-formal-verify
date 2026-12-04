@@ -98,6 +98,19 @@ fi
 sed -i.orig 's/m = f \/\\ m # f/m = f/' "$work/nested/Nested.tla"
 bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
 grep -q "^PASS Nested actions: $fired\$" "$work/nested.out"
+# everystate names a body written under the quantifier as it names what it lists for the empty set.
+cat > "$work/nested/Body.tla" <<'EOF'
+---- MODULE Body ----
+CONSTANT F
+VARIABLE on
+Flip == on' = ~on
+Next == Flip \/ \E f \in F : on = f /\ on' = ~on
+Spec == on = FALSE /\ [][Next]_on
+====
+EOF
+printf 'spec Body.tla\nrun empty | F={}\nrun one | F={TRUE}\n' > "$work/nested/Body.matrix"
+bash "$scripts/tlc-matrix.sh" "$work/nested/Body.matrix" | tee "$work/nested.out"
+grep -q "^PASS Body actions: $fired\$" "$work/nested.out"
 
 cp -R "$examples/tla-template" "$work/tla"
 sed -i.orig 's|next < consumed + Window|next <= consumed + Window|' "$work/tla/BoundedQueue.tla"

@@ -289,6 +289,15 @@ test("a step that shares its name with one that fired does not count as having f
   excludes(result.stdout, "PASS One actions");
 });
 
+test("a step shown to stand for an empty set does not share its name with the step that fills it", () => {
+  // The body written under the quantifier is listed under the name of what everystate lists for the empty set.
+  const dir = model(twoRuns, nestedModule);
+  const explore = ['if grep -q "N = 1" "$cfg"; then', explored([["Step", 5], ["Next", 7]], ["Step"]), "else",
+    explored([["Step", 5], ["Next", 5]], ["Step", "Next"]), "fi"].join("\n");
+  const result = everystate(dir, explore);
+  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+});
+
 test("a step that only a run over everystate's state limit lists is noted", () => {
   const body = `${constantN}\n${completed}\n[ "$n" = 2 ] && echo "600000 distinct states found" || echo "10 distinct states found"`;
   const result = nested({ body });
