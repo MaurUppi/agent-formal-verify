@@ -59,7 +59,7 @@ printf 'spec Outer.tla\nrun default |\n' > "$work/hidden/Outer.matrix"
 printf 'spec Boxed.tla\nrun default |\n' > "$work/hidden/Boxed.matrix"
 if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then
   rejected bash "$scripts/tlc-matrix.sh" "$work/hidden/Outer.matrix" | tee "$work/hidden.out"
-  grep -q '^FAIL Outer action I!Dead: never fired in any run (line 4)$' "$work/hidden.out"
+  grep -q '^FAIL Outer action I!Dead: never fired in any run (line 4 of Inner)$' "$work/hidden.out"
   bash "$scripts/tlc-matrix.sh" "$work/hidden/Boxed.matrix" | tee "$work/hidden.out"
   grep -q '^NOTE Boxed actions: not decided for each step named Action (line 3), ' "$work/hidden.out"
 else
@@ -68,6 +68,32 @@ else
   rejected bash "$scripts/tlc-matrix.sh" "$work/hidden/Boxed.matrix" | tee "$work/hidden.out"
   grep -q '^FAIL Boxed action Action: never fired in any run (line 3)$' "$work/hidden.out"
 fi
+
+# everystate lists a quantifier over an empty set as it lists a step that starts at one. A dead step of that shape,
+# which only the run with a value in F lists, is noted there and fails on TLC, and passes on both once it can fire.
+mkdir "$work/nested"
+cat > "$work/nested/Nested.tla" <<'EOF'
+---- MODULE Nested ----
+CONSTANT F
+VARIABLES on, set
+Flip == on' = ~on /\ set' = set
+Take(f) == \E m \in set : m = f /\ m # f /\ UNCHANGED <<on, set>>
+Next == Flip \/ \E f \in F : Take(f)
+Spec == on = FALSE /\ set = {TRUE} /\ [][Next]_<<on, set>>
+====
+EOF
+printf 'spec Nested.tla\nrun empty | F={}\nrun one | F={TRUE}\n' > "$work/nested/Nested.matrix"
+if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then
+  bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
+  grep -q '^NOTE Nested actions: not decided for Next (line 6), Take (line 5), which only some runs list, ' "$work/nested.out"
+  rejected grep -q '^PASS Nested actions' "$work/nested.out"
+else
+  rejected bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
+  grep -q '^FAIL Nested action Take: never fired in any run (line 5)$' "$work/nested.out"
+fi
+sed -i.orig 's/m = f \/\\ m # f/m = f/' "$work/nested/Nested.tla"
+bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
+grep -q '^PASS Nested actions: every action fired in some run$' "$work/nested.out"
 
 cp -R "$examples/tla-template" "$work/tla"
 sed -i.orig 's|next < consumed + Window|next <= consumed + Window|' "$work/tla/BoundedQueue.tla"

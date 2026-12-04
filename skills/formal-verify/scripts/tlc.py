@@ -344,11 +344,12 @@ EVERYSTATE_VERSION = re.compile(r"^everystate (\d+)\.(\d+)\.(\d+)$")
 class Step:
     """One step an engine's listing splits Next into, named after the operator around it.
 
-    seen_as is what an exploration reports when the step fires, so steps that share it cannot be told apart; place
-    then keeps them distinct. quantified marks a step that starts at an existential quantifier, and merged one that
-    TLC counts together with every other step its INSTANCE brings in.
+    module and line say where it stands. seen_as is what an exploration reports when the step fires, so steps that
+    share it cannot be told apart; place then keeps them distinct. quantified marks a step that starts at an
+    existential quantifier, and merged one that TLC counts together with every other step its INSTANCE brings in.
     """
     name: str
+    module: str
     line: int
     seen_as: str
     place: str = ""
@@ -383,6 +384,12 @@ def _source_at(source, line, column):
         return None
     text = source.read_text(encoding="utf-8", errors="replace").split("\n")
     return text[line - 1].expandtabs(8)[column - 1:] if line <= len(text) else None
+
+
+def _spec_module(directory, module):
+    """Return the module that defines Spec, which module may only extend; module where the text does not settle it."""
+    holders = [source.stem for source in directory.glob("*.tla") if re.search(r"^[ \t]*Spec\s*==", read_raw(source), re.MULTILINE)]
+    return holders[0] if len(holders) == 1 else module
 
 
 def _quantified(source, line, column):
@@ -548,7 +555,7 @@ class Tlc(_Engine):
         status, log, timed_out = self._run_listing(directory, module, config, f"Actions{uuid.uuid4().hex}", "", progress_label,
                                                    options=("-tool", "-coverage", "1"))
         log = TLC_ERROR.sub("Error: ", log)
-        listed = frozenset(Step(step["name"], int(step["split"] or step["line"]), seen_as=step["step"],
+        listed = frozenset(Step(step["name"], step["module"], int(step["split"] or step["line"]), seen_as=step["step"],
                                 merged=_merged(directory, step)) for step in _coverage("\n".join(TLC_NEXT_STEP.findall(log))))
         return Exploration(status, log, timed_out, listed=listed)
 
@@ -623,17 +630,20 @@ class Everystate(_Engine):
         """List module's actions under config, which holds no checks, as a postcondition prints TLCGet("spec").actions.
 
         everystate lists a step quantified over an empty set at the quantifier itself, under the name of the operator around it.
+        For a step written in Spec it names the root module, here the wrapper, in place of the one that defines Spec.
         """
         token = f"Actions{uuid.uuid4().hex}"
         tuples = f'<<a.name, a.location.beginLine, a.location.beginColumn, a.location.module>> : a \\in TLC{token}!TLCGet("spec").actions'
         definitions = f'Listed{token} == TLC{token}!PrintT(<<"{token}", {{{tuples}}}>>)\n'
         status, log, timed_out = self._run_listing(directory, module, f"{config}POSTCONDITION Listed{token}\n", token, definitions,
                                                    progress_label)
+        written_in = _spec_module(directory, module)
         listed = frozenset(
-            Step(name, int(number), seen_as=name, place=f"{source} {column}",
+            Step(name, source, int(number), seen_as=name, place=f"{source} {column}",
                  quantified=_quantified(directory / f"{source}.tla", int(number), int(column)))
             for line in log.split("\n") if line.startswith(f'<<"{token}", ')
-            for name, number, column, source in re.findall(r'<<"([^"]+)", (\d+), (\d+), "([^"]+)">>', line))
+            for name, number, column, found in re.findall(r'<<"([^"]+)", (\d+), (\d+), "([^"]+)">>', line)
+            for source in (written_in if found == token else found,))
         return Exploration(status, log, timed_out, listed=listed)
 
     def fired_actions(self, directory, module, config, progress_label):
@@ -981,20 +991,26 @@ def _config(task):
     return config
 
 
-def _at(lines):
-    return f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, sorted(lines)))}"
+def _at(places, spec):
+    """Say where places, which are (module, line) pairs, stand, naming each module but spec."""
+    lines = {}
+    for module, line in places:
+        lines.setdefault("" if module == spec else module, set()).add(line)
+    return " and ".join(
+        f"line{'s' if len(found) > 1 else ''} {', '.join(map(str, sorted(found)))}" + (f" of {module}" if module else "")
+        for module, found in sorted(lines.items()))
 
 
 def _by_name(steps):
-    """Return each action name among steps, in order, with its lines."""
-    lines = {}
+    """Return each action name among steps, in order, with its places."""
+    places = {}
     for step in steps:
-        lines.setdefault(step.name, set()).add(step.line)
-    return sorted(lines.items())
+        places.setdefault(step.name, set()).add((step.module, step.line))
+    return sorted(places.items())
 
 
-def _named(steps):
-    return ", ".join(f"{name} ({_at(lines)})" for name, lines in _by_name(steps))
+def _named(steps, spec):
+    return ", ".join(f"{name} ({_at(places, spec)})" for name, places in _by_name(steps))
 
 
 def _without_checks(explore, matrix_dir, task, work):
@@ -1012,10 +1028,11 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
     """Return the results on whether each step of one spec fired in some run, but for those whose names exempt holds.
 
     runs holds the spec's passing (task, distinct states) pairs. Each lists its steps first, since a step quantified
-    over a constant set shows only in the runs whose set holds a value. They are then explored smallest first until
-    every listed step has fired. everystate also lists a quantifier over an empty set, as a step at the quantifier,
-    so a step that starts at a quantifier is judged only when every run lists it. A step that fired, but that the
-    engine cannot tell from another, gets a NOTE in place of a PASS.
+    over a constant set shows only in the runs whose set holds a value. The runs that list a step not yet seen to
+    fire are then explored, smallest first. everystate also lists a quantifier over an empty set, as a step at the
+    quantifier, so a step that starts at a quantifier fails only when every run lists it. When only some do, it gets
+    a NOTE unless the runs show that it stands for an empty set. A step that fired, but that the engine cannot tell
+    from another, gets a NOTE in place of a PASS.
     """
     ordered = sorted(runs, key=lambda entry: entry[1])
     name = Path(ordered[0][0].spec).name.removesuffix(".tla")
@@ -1039,33 +1056,48 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
         if failed := failure(task, seen):
             return failed
         listings.append(seen.listed)
-    in_every_run = frozenset.intersection(*listings)
-    steps = frozenset(step for step in frozenset.union(*listings) if not step.quantified or step in in_every_run)
-    if not steps:
+    listed = frozenset.union(*listings)
+    if not listed:
         return verdict(Outcome.NOTE, f"not checked, {checker.name} listed none")
-    judged = frozenset(step for step in steps if step.name not in exempt)
-    unseen = judged
-    for task, states in ordered:
-        if not unseen or (limit and states > limit):
+    in_every_run = frozenset.intersection(*listings)
+    # A step at a quantifier that only some runs list may be real or may stand for a quantifier over an empty set.
+    doubtful = frozenset(step for step in listed - in_every_run if step.quantified)
+    judged = frozenset(step for step in listed - doubtful if step.name not in exempt)
+    unseen = judged | doubtful
+    for listing, (task, states) in zip(listings, ordered):
+        if limit and states > limit:
             break
+        if not unseen & listing:
+            continue
         seen = _without_checks(checker.fired_actions, matrix_dir, task, work)
         if failed := failure(task, seen):
             return failed
         unseen = frozenset(step for step in unseen if step.seen_as not in seen.fired)
-    capped = bool(unseen and limit and ordered[-1][1] > limit)
+    alike = frozenset(step for step in listed if sum(other.seen_as == step.seen_as for other in listed) > 1)
+    # A real step is missing from a run only where a quantifier around it is over an empty set, and that run then
+    # lists a step at that quantifier, which cannot fire. So a step that never fired stands for an empty set when
+    # some run without it lists no doubtful step but ones that fired under a name of their own.
+    maybe_empty = doubtful & (unseen | alike)
+    unproven = [step for step in unseen & doubtful if step.name not in exempt
+                and all(listing & maybe_empty for listing in listings if step not in listing)]
+    failing = unseen & judged
+    capped = bool(failing and limit and ordered[-1][1] > limit)
     undecided = []
     if capped:
-        undecided.append(f"{_named(unseen)}; {checker.name} explores again only runs of up to {limit} states; use TLC_ENGINE=tlc")
+        undecided.append(f"{_named(failing, name)}; {checker.name} explores again only runs of up to {limit} states; use TLC_ENGINE=tlc")
+    if unproven:
+        undecided.append(f"{_named(unproven, name)}, which only some runs list, as {checker.name} lists a quantifier over "
+                         "an empty set the same way; use TLC_ENGINE=tlc")
     # An exempt step still hides the others that TLC counts with it.
-    if merged := [step for step in steps - unseen if step.merged]:
-        undecided.append(f"the steps that TLC counts together as {_named(merged)}, as it does all that an INSTANCE brings in; "
+    if merged := [step for step in listed - doubtful - unseen if step.merged]:
+        undecided.append(f"the steps that TLC counts together as {_named(merged, name)}, as it does all that an INSTANCE brings in; "
                          "use TLC_ENGINE=everystate")
-    if shared := [step for step in judged - unseen if sum(other.seen_as == step.seen_as for other in steps) > 1]:
-        undecided.append(f"each step named {_named(shared)}, as {checker.name} reports only the name; "
+    if shared := [step for step in (judged | doubtful) - unseen if step in alike and step.name not in exempt]:
+        undecided.append(f"each step named {_named(shared, name)}, as {checker.name} reports only the name; "
                          "use TLC_ENGINE=tlc or give each step its own operator")
     results = [] if capped else [
-        Result(Outcome.FAIL, name, operator=action, detail=f"never fired in any run ({_at(lines)})", kind="action")
-        for action, lines in _by_name(unseen)]
+        Result(Outcome.FAIL, name, operator=action, detail=f"never fired in any run ({_at(places, name)})", kind="action")
+        for action, places in _by_name(failing)]
     results += [Result(Outcome.NOTE, name, detail=f"not decided for {reason}", kind="actions") for reason in undecided]
     exempted = f"; unfired exempts {', '.join(sorted(exempt))}" if exempt else ""
     return results or verdict(Outcome.PASS, f"every action fired in some run{exempted}")

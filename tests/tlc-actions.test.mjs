@@ -150,7 +150,8 @@ test("TLC counts the steps of an INSTANCE as one, so the runner does not pass th
   ]) {
     const result = tlc(model(oneRun, module), [at(name, where, 2), completed].join("\n"));
     assert.equal(result.status, 0, result.stdout);
-    includes(result.stdout, `NOTE One actions: not decided for the steps that TLC counts together as ${name} (line ${line}), `
+    const of = where.endsWith("Base") ? " of Base" : "";
+    includes(result.stdout, `NOTE One actions: not decided for the steps that TLC counts together as ${name} (line ${line}${of}), `
       + "as it does all that an INSTANCE brings in; use TLC_ENGINE=everystate\n");
     excludes(result.stdout, "PASS One actions");
   }
@@ -246,6 +247,95 @@ test("a quantifier that every run leaves empty never fired", () => {
   const result = quantified([], { neitherExpands: true });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   includes(result.stdout, "FAIL One action Next: never fired in any run (line 7)\n");
+});
+
+// Line 6 holds a real step that starts at a quantifier. Only the run whose set at line 7 holds a value lists it, and
+// the other run lists a step at line 7 in its place. The listings alone cannot say which of the two is real.
+const nestedModule = "\n\n\n\n\n\\E m \\in msgs : Drop(m)\n\\E f \\in F : Corrupt(f)";
+function nested({ labels = [], lines = twoRuns, inline = [], body = sized } = {}) {
+  const explore = [
+    traced,
+    'if grep -q "N = 1" "$cfg"; then',
+    explored([["Step", 5], ["Next", 7], ...inline], ["Step", ...inline.map(([name]) => name)]),
+    "else",
+    explored([["Step", 5], ["Corrupt", 6], ...inline], ["Step", ...labels]),
+    "fi",
+  ].join("\n");
+  const dir = model(lines, nestedModule);
+  return Object.assign(everystate(dir, explore, body), { dir });
+}
+const undecided = (steps) => `NOTE One actions: not decided for ${steps}, which only some runs list, `
+  + "as everystate lists a quantifier over an empty set the same way; use TLC_ENGINE=tlc\n";
+
+test("a step at a quantifier that only some runs list is noted when no run shows which it is", () => {
+  const dead = nested();
+  assert.equal(dead.status, 0, dead.stdout + dead.stderr);
+  includes(dead.stdout, undecided("Corrupt (line 6), Next (line 7)"));
+  excludes(dead.stdout, "PASS One actions");
+
+  // Once Corrupt fires it is real, so the step at line 7 stood for the empty set.
+  const live = nested({ labels: ["Corrupt(1)"] });
+  includes(live.stdout, "PASS One actions: every action fired in some run\n");
+
+  const exempt = nested({ lines: [...twoRuns, "unfired Corrupt"] });
+  includes(exempt.stdout, undecided("Next (line 7)"));
+});
+
+test("a step that shares its name with one that fired does not count as having fired", () => {
+  // An inline step named Next fires, which says nothing about the step at line 7 that shares the name.
+  const result = nested({ inline: [["Next", 5]] });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, undecided("Corrupt (line 6)"));
+  excludes(result.stdout, "PASS One actions");
+});
+
+test("a step that only a run over everystate's state limit lists is noted", () => {
+  const body = `${constantN}\n${completed}\n[ "$n" = 2 ] && echo "600000 distinct states found" || echo "10 distinct states found"`;
+  const result = nested({ body });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, undecided("Corrupt (line 6), Next (line 7)"));
+  assert.equal(readFileSync(join(result.dir, "calls"), "utf8"), "list 1\nlist 2\n1\n");
+});
+
+test("a run that lists no step still unseen is not explored again", () => {
+  const dir = model(["spec One.tla", "run n=1 | N=1", "run n=2 | N=2", "run n=3 | N=3"], nestedModule);
+  const explore = [
+    traced,
+    'if grep -q "N = 1" "$cfg"; then',
+    explored([["Step", 5], ["Next", 7]], ["Step"]),
+    "else",
+    explored([["Step", 5], ["Fail", 5]], ["Step", "Fail(0)"]),
+    "fi",
+  ].join("\n");
+  const result = everystate(dir, explore);
+  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+  assert.equal(readFileSync(join(dir, "calls"), "utf8"), "list 1\nlist 2\nlist 3\n1\n2\n");
+});
+
+// everystate names its root module for a step written in Spec, which for a listing is the wrapper, named anew each run.
+test("a step that everystate places in its listing wrapper is one step of the spec's module", () => {
+  const written = (labels) => explored([["Action", 7, "$token"]], labels);
+  includes(everystate(model(twoRuns), written(["Action"])).stdout, "PASS One actions: every action fired in some run\n");
+  includes(everystate(model(twoRuns), written([])).stdout, "FAIL One action Action: never fired in any run (line 7)\n");
+
+  // The quantifier at line 7 is read from the spec's module, so what everystate lists for the empty set is not failed.
+  const dir = model(twoRuns, nestedModule);
+  const explore = ['if grep -q "N = 1" "$cfg"; then', written([]), "else", explored([["Corrupt", 5]], ["Corrupt(1)"]), "fi"].join("\n");
+  const result = everystate(dir, explore);
+  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+
+  // A spec may only extend the module that defines Spec, and its steps written in Spec stand there.
+  const extending = model(oneRun, "EXTENDS Lib");
+  writeFileSync(join(extending, "Lib.tla"), `Spec == TRUE\n\n\n\n\n\n\\E f \\in F : Corrupt(f)\n`);
+  includes(everystate(extending, written([])).stdout, "FAIL One action Action: never fired in any run (line 7 of Lib)\n");
+});
+
+test("a step of another module than the spec's is named with that module", () => {
+  const lib = at("Dead", "line 6, col 1 to line 6, col 4 of module Lib", 0);
+  includes(tlc(model(oneRun), [lib, completed].join("\n")).stdout, "FAIL One action Dead: never fired in any run (line 6 of Lib)\n");
+
+  const shared = everystate(model(oneRun), explored([["Next", 5], ["Next", 6, "Lib"]], []));
+  includes(shared.stdout, "FAIL One action Next: never fired in any run (line 5 and line 6 of Lib)\n");
 });
 
 test("everystate does not explore a run over its state limit again, and says what it left undecided", () => {
