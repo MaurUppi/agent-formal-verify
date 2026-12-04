@@ -49,6 +49,26 @@ printf 'spec Bare.tla\nrun default |\n' > "$work/bare/Bare.matrix"
 bash "$scripts/tlc-matrix.sh" "$work/bare/Bare.matrix" | tee "$work/bare.out"
 grep -q '^PASS Bare actions: every action fired in some run$' "$work/bare.out"
 
+# A dead step never passes where an engine cannot tell it from a live one. TLC counts the steps of an INSTANCE
+# together, and everystate reports only the name of steps written in Spec; the other engine fails each.
+mkdir "$work/hidden"
+printf -- "---- MODULE Inner ----\nVARIABLE x\nUp == x = FALSE /\\\\ x' = TRUE\nDead == x /\\\\ ~x /\\\\ x' = x\n====\n" > "$work/hidden/Inner.tla"
+printf -- "---- MODULE Outer ----\nVARIABLE x\nI == INSTANCE Inner\nDown == x /\\\\ x' = FALSE\nSpec == x = FALSE /\\\\ [][I!Up \\\\/ I!Dead \\\\/ Down]_x\n====\n" > "$work/hidden/Outer.tla"
+printf -- "---- MODULE Boxed ----\nVARIABLE x\nSpec == x = FALSE /\\\\ [][(x = FALSE /\\\\ x' = TRUE) \\\\/ (x /\\\\ ~x /\\\\ x' = x) \\\\/ (x /\\\\ x' = FALSE)]_x\n====\n" > "$work/hidden/Boxed.tla"
+printf 'spec Outer.tla\nrun default |\n' > "$work/hidden/Outer.matrix"
+printf 'spec Boxed.tla\nrun default |\n' > "$work/hidden/Boxed.matrix"
+if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then
+  rejected bash "$scripts/tlc-matrix.sh" "$work/hidden/Outer.matrix" | tee "$work/hidden.out"
+  grep -q '^FAIL Outer action I!Dead: never fired in any run (line 4)$' "$work/hidden.out"
+  bash "$scripts/tlc-matrix.sh" "$work/hidden/Boxed.matrix" | tee "$work/hidden.out"
+  grep -q '^NOTE Boxed actions: not decided for each step named Action (line 3), ' "$work/hidden.out"
+else
+  bash "$scripts/tlc-matrix.sh" "$work/hidden/Outer.matrix" | tee "$work/hidden.out"
+  grep -q '^NOTE Outer actions: not decided for the steps that TLC counts together as I!Up (line 3), ' "$work/hidden.out"
+  rejected bash "$scripts/tlc-matrix.sh" "$work/hidden/Boxed.matrix" | tee "$work/hidden.out"
+  grep -q '^FAIL Boxed action Action: never fired in any run (line 3)$' "$work/hidden.out"
+fi
+
 cp -R "$examples/tla-template" "$work/tla"
 sed -i.orig 's|next < consumed + Window|next <= consumed + Window|' "$work/tla/BoundedQueue.tla"
 rejected bash "$scripts/tlc-matrix.sh" "$work/tla/BoundedQueue.matrix" window=1 | tee "$work/tla.out"

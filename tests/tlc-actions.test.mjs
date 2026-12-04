@@ -23,9 +23,13 @@ const coverageByN = (cases) => [
   completed,
 ].join("\n");
 
-function model(lines) {
+// The fake TLC puts each action at column 1 of a line, so the module names it there, as the runner checks.
+const definitions = { 2: "Init", 3: "Next", 5: "Step", 6: "CrashOne", 8: "Reset" };
+const source = Array.from({ length: 9 }, (_, index) => (definitions[index + 1] ? `${definitions[index + 1]} == TRUE` : "")).join("\n");
+
+function model(lines, module = source) {
   const dir = fixture();
-  writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n====\n");
+  writeFileSync(join(dir, "One.tla"), `${module}\n`);
   writeFileSync(join(dir, "One.matrix"), lines.join("\n") + "\n");
   writeFileSync(join(dir, "tools.jar"), "user supplied");
   return dir;
@@ -39,8 +43,8 @@ const everystate = (dir, explore, body = sized) =>
 
 const twoRuns = ["spec One.tla", "run n=1 | N=1", "run n=2 | N=2"];
 const resetNeverFires = coverageByN({
-  1: [["Init", 1, 1], ["Step", 3, 5], ["Reset", 0, 8]],
-  2: [["Init", 1, 1], ["Step", 9, 5], ["Reset", 0, 8]],
+  1: [["Init", 1, 2], ["Step", 3, 5], ["Reset", 0, 8]],
+  2: [["Init", 1, 2], ["Step", 9, 5], ["Reset", 0, 8]],
 });
 
 test("an action that no run fires fails the matrix, and an unfired line exempts it", () => {
@@ -56,7 +60,9 @@ test("an action that no run fires fails the matrix, and an unfired line exempts 
 
 test("an action that any run fires passes, exploring the smallest runs first until all have fired", () => {
   const dir = model(["spec One.tla", "run big | N=9", "run middle | N=5", "run small | N=1"]);
-  const result = tlc(dir, coverageByN({ 1: [["Step", 3], ["Reset", 0]], 5: [["Step", 3], ["Reset", 2]], 9: [["Step", 3], ["Reset", 2]] }));
+  const result = tlc(dir, coverageByN({
+    1: [["Step", 3, 5], ["Reset", 0, 8]], 5: [["Step", 3, 5], ["Reset", 2, 8]], 9: [["Step", 3, 5], ["Reset", 2, 8]],
+  }));
   assert.equal(result.status, 0, result.stdout);
   includes(result.stdout, "PASS One actions: every action fired in some run\n");
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "list 1\nlist 5\nlist 9\n1\n5\n");
@@ -71,7 +77,7 @@ test("an action that only a bigger run lists is still judged", () => {
 
 test("listing and exploring keep a run's constants and symmetry and drop its checks and deadlock check", () => {
   const dir = model(["spec One.tla", "symmetry Perms", "check INVARIANTS Small", "run n=1 | N=1"]);
-  const result = tlc(dir, `cat "$cfg" >> "$TASK_TRACE"\necho "${covered("Step", 1)}"\n${completed}`);
+  const result = tlc(dir, `cat "$cfg" >> "$TASK_TRACE"\necho "${covered("Step", 1, 5)}"\n${completed}`);
   assert.equal(result.status, 0, result.stdout);
   const base = "CONSTANTS\n  N = 1\nSPECIFICATION Spec\nSYMMETRY Perms\nCHECK_DEADLOCK FALSE\n";
   const [listing, exploration] = readFileSync(join(dir, "calls"), "utf8").split(/(?<=NoStates[A-Za-z0-9]+\n)/);
@@ -103,11 +109,66 @@ test("an exploration that lists no action is noted, and one that fails fails the
   includes(broken.stdout, "FAIL One actions: not collected in run 'n=1': Error: out of memory\n");
 });
 
-test("steps that share a name count as one action, and the line says so", () => {
-  const next = (at, generated) => `<Next line 3, col 1 to line 3, col 4 of module One (${at} 12 ${at} 31)>: ${generated}:${generated}`;
-  const result = tlc(model(["spec One.tla", "run n=1 | N=1"]), `echo "${next(5, 3)}"; echo "${next(7, 0)}"; ${completed}`);
+// A coverage line at any place, with its generated states.
+const at = (name, place, generated) => `echo "<${name} ${place}>: ${generated}:${generated}"`;
+const oneRun = ["spec One.tla", "run n=1 | N=1"];
+
+test("TLC judges two steps of one name by their places", () => {
+  const next = (line, generated) => at("Next", `line 3, col 1 to line 3, col 4 of module One (${line} 12 ${line} 31)`, generated);
+  const result = tlc(model(oneRun), [next(5, 3), next(7, 0), completed].join("\n"));
+  assert.equal(result.status, 1, result.stdout);
+  includes(result.stdout, "FAIL One action Next: never fired in any run (line 7)\n");
+});
+
+test("TLC judges a step written in Spec apart from the others there", () => {
+  const unnamed = (column, generated) => at("Action", `line 8, col ${column} to line 8, col ${column + 4} of module One`, generated);
+  const result = tlc(model(oneRun), [unnamed(9, 1), unnamed(22, 0), completed].join("\n"));
+  assert.equal(result.status, 1, result.stdout);
+  includes(result.stdout, "FAIL One action Action: never fired in any run (line 8)\n");
+});
+
+test("TLC counts the steps of an INSTANCE as one, so the runner does not pass them", () => {
+  const module = "I == INSTANCE Inner\nLOCAL INSTANCE Inner\n\tINSTANCE Inner";
+  const place = (line, from, to) => `line ${line}, col ${from} to line ${line}, col ${to} of module One`;
+  for (const [name, where, line] of [
+    ["I!Step", place(1, 1, 1), 1],
+    ["Step", place(2, 7, 20), 2],
+    ["Step", place(3, 9, 22), 3],
+    ["Step", "line 4, col 1 to line 4, col 14 of module Base", 4],
+  ]) {
+    const result = tlc(model(oneRun, module), [at(name, where, 2), completed].join("\n"));
+    assert.equal(result.status, 0, result.stdout);
+    includes(result.stdout, `NOTE One actions: not decided for the steps that TLC counts together as ${name} (line ${line}), `
+      + "as it does all that an INSTANCE brings in; use TLC_ENGINE=everystate\n");
+    excludes(result.stdout, "PASS One actions");
+  }
+
+  const dead = tlc(model(oneRun, module), [at("I!Step", place(1, 1, 1), 0), completed].join("\n"));
+  assert.equal(dead.status, 1, dead.stdout);
+  includes(dead.stdout, "FAIL One action I!Step: never fired in any run (line 1)\n");
+});
+
+test("a definition after a tab is its own step, as TLC counts the tab to column 9", () => {
+  const step = at("Step", "line 1, col 9 to line 1, col 12 of module One", 2);
+  const result = tlc(model(oneRun, "\tStep == TRUE"), [step, completed].join("\n"));
   assert.equal(result.status, 0, result.stdout);
-  includes(result.stdout, "PASS One actions: every action fired in some run; steps that share the name Next (lines 5, 7) count as one action\n");
+  includes(result.stdout, "PASS One actions: every action fired in some run\n");
+});
+
+test("everystate reports only names, so the runner does not pass steps that share one", () => {
+  const explore = explored([["Next", 5], ["Next", 7], ["Step", 8]], ["Next", "Step"]);
+  const result = everystate(model(oneRun), explore);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, "NOTE One actions: not decided for each step named Next (lines 5, 7), as everystate reports only the name; "
+    + "use TLC_ENGINE=tlc or give each step its own operator\n");
+  excludes(result.stdout, "PASS One actions");
+
+  const exempt = everystate(model([...oneRun, "unfired Next"]), explore);
+  includes(exempt.stdout, "PASS One actions: every action fired in some run; unfired exempts Next\n");
+
+  const dead = everystate(model(oneRun), explored([["Next", 5], ["Next", 7]], []));
+  assert.equal(dead.status, 1, dead.stdout + dead.stderr);
+  includes(dead.stdout, "FAIL One action Next: never fired in any run (lines 5, 7)\n");
 });
 
 test("the HTML report holds a row for an action that never fired", () => {

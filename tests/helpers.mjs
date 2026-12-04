@@ -79,7 +79,8 @@ const completed = 'echo "Model checking completed. No error has been found."';
 export const covered = (name, generated, line = 1) => `<${name} line ${line}, col 1 to line ${line}, col 4 of module One>: ${generated}:${generated}`;
 // The matrix runner lists a passing spec's actions and explores it again to see which fire. The fakes answer both
 // with `explore`, apart from the body, which then sees only the matrix's own runs and reach checks.
-export function fakeTlc(dir, body, explore = `echo "${covered("Step", 1)}"; ${completed}`) {
+// Action is TLC's own name for a step no operator surrounds, so the default needs no module that defines it.
+export function fakeTlc(dir, body, explore = `echo "${covered("Action", 1)}"; ${completed}`) {
   return command(dir, "tlc-java", [
     'if [[ "$*" == *"-help"* ]]; then',
     '  echo "TLC - provides model checking and simulation of TLA+ specifications - Version 2.19 of 08 August 2024"',
