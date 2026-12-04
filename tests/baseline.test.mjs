@@ -1506,16 +1506,19 @@ test("a malformed record fails", () => {
   assert.ok(lines(result)[0].startsWith("FAIL baseline:"));
 });
 
-test("a record in an earlier format is refused by compare and record", () => {
+test("a record in an earlier format is refused by compare, record and move", () => {
   const files = models();
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   const current = JSON.parse(readFileSync(files.record, "utf8"));
+  const moved = join(files.dir, "moved.rs");
   for (const format of [1, 2]) {
-    writeFileSync(files.record, JSON.stringify({ ...current, format }));
-    for (const args of [["compare", files.record], ["record", files.record, files.rust]]) {
+    const older = JSON.stringify({ ...current, format });
+    writeFileSync(files.record, older);
+    for (const args of [["compare", files.record], ["record", files.record, files.rust], ["move", files.record, files.rust, moved]]) {
       const result = baseline(files.dir, ...args);
       assert.equal(result.status, 1, `${format} ${args[0]}`);
       assert.ok(result.stdout.includes("unsupported record format; run record with a new record file"), result.stdout);
+      assert.equal(readFileSync(files.record, "utf8"), older, `${format} ${args[0]}`);
     }
   }
 });
