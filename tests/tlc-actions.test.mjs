@@ -143,15 +143,14 @@ test("everystate lists the actions in a postcondition and reads the fired ones f
 
 // everystate lists a quantifier over an empty set as a step of the operator that holds it, at the quantifier itself.
 // Line 7 of this module holds one, and a run with N=2 expands it into Fail.
-function quantified(failLabels, { bothExpand = false, neitherExpands = false } = {}) {
+function quantified(failLabels, { neitherExpands = false } = {}) {
   const dir = model(twoRuns);
   writeFileSync(join(dir, "One.tla"), "---- MODULE One ----\n\n\n\n\n\n\\E e \\in E : Fail(e)\n====\n");
   const empty = explored([["Step", 5], ["Next", 7]], ["Step"]);
   const full = explored([["Step", 5], ["Fail", 6]], ["Step", ...failLabels]);
   const explore = [
-    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
     'if grep -q "N = 1" "$cfg"; then',
-    bothExpand ? full : empty,
+    empty,
     "else",
     neitherExpands ? empty : full,
     "fi",
@@ -178,11 +177,7 @@ test("a quantifier that every run leaves empty never fired", () => {
 
 test("everystate does not explore a run over its state limit again, and says what it left undecided", () => {
   const body = `${constantN}\n${completed}\n[ "$n" = 2 ] && echo "600000 distinct states found" || echo "10 distinct states found"`;
-  const explore = [
-    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
-    traced,
-    explored([["Step", 5], ["Reset", 8]], ["Step"]),
-  ].join("\n");
+  const explore = [traced, explored([["Step", 5], ["Reset", 8]], ["Step"])].join("\n");
   const dir = model(twoRuns);
   const result = everystate(dir, explore, body);
   assert.equal(result.status, 0, result.stdout + result.stderr);

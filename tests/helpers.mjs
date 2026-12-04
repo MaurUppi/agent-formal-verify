@@ -97,7 +97,7 @@ export function fakeTlc(dir, body, explore = `echo "${covered("Step", 1)}"; ${co
 // What everystate gives: for a listing, the actions its postcondition prints, each at column 1 of module One,
 // and for an exploration, a dump with one edge per fired label.
 export const explored = (listed, labels) => [
-  'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$"); graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
+  'graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
   'token=$(sed -n "s/^POSTCONDITION Listed//p" "$cfg")',
   `echo "<<\\"$token\\", {${listed.map(([name, line]) => `<<\\"${name}\\", ${line}, 1, \\"One\\">>`).join(", ")}}>>"`,
   ...labels.map((label) => `[ -z "$graph" ] || printf '%s\\n' '1 -> 2 [label="${label}",color="black",fontcolor="black"];' >> "$graph"`),
