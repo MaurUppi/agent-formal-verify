@@ -7,9 +7,10 @@ Prints one PASS or FAIL line per run with its distinct state count, then a
 SUMMARY line with the totals. A failing run prints TLC's error and its error
 trace reduced to the variables each step changed (tlc_trace.py). The line of a
 run or reach check under a symmetry line says "under symmetry <Operator>": after
-the state count when a run passes, and before the colon otherwise. The line of
-each run ends with its wall time as " in <seconds>s" after those words: at the
-end of a PASS line and before the colon of a FAIL line. Reach lines have none.
+the state count when a run passes, and before the colon otherwise. A PASS line
+of a run ends with its wall time as " in <seconds>s", and a FAIL line gives it
+before the colon, after any symmetry words. Reach lines have none, and nor has
+a run whose spec is missing.
 
 Matrix file, one directive per line (# starts a comment):
   spec <path.tla>             the spec for the runs below, relative to the file;

@@ -24,8 +24,9 @@ export const logs = join(root, "tests/fixtures");
 export const includes = (text, part) => assert.ok(text.includes(part), `${JSON.stringify(text)} lacks ${JSON.stringify(part)}`);
 export const excludes = (text, part) => assert.ok(!text.includes(part), `${JSON.stringify(text)} has ${JSON.stringify(part)}`);
 
-// Drop the " in 0.1s" that the matrix runner puts on a run's line, so two outputs compare equal when only the times differ.
-export const untimed = (text) => text.replace(/ in \d+\.\ds(?=[:\n])/g, "");
+// Write " in <t>s" for the " in 0.1s" that the matrix runner puts on a run's line, so two outputs compare equal when only
+// the times differ, and still differ when one has a time and the other none.
+export const untimed = (text) => text.replace(/ in \d+\.\ds(?=[:\n])/g, " in <t>s");
 
 // Keep the checker's stdout separate while its stderr reader exits after the first progress line.
 export function disconnectProgress(script, options) {
