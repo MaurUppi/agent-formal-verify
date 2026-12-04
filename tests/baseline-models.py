@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Michael Denyer
 # SPDX-License-Identifier: GPL-3.0-only
 """Check that the baseline rejects specification narrowing that makes real verifier failures pass."""
+import json
 import os
 import shutil
 import subprocess
@@ -165,56 +166,56 @@ macro_rules! declare_at { ($m:ident, $p:literal) => { #[path = $p] mod $m; }; }
 """
 CALL_PATH = "macro_rules! call { ($mac:path, $m:ident) => { $mac!($m); }; }\n"
 # Each crate compiles src/<harness> a second time through a macro from the builders crate, as #266, #271 and #273 to
-# #275 show, beside a #[path] route that the record reads. Kani names the harness on the second route.
-HIDDEN_ROUTES = [
-    ("a::proofs::check", "a/proofs.rs", {
+# #275 show, or under a function body or a const _ block, beside a #[path] declaration. Kani compiles the harness twice,
+# under the module path that each gives, so the record holds two copies of it.
+TWICE = [
+    ("a/proofs.rs", {
         "lib.rs": '#[path = "a/proofs.rs"] mod readable;\nmod other;\nmod a;\npub use builders::declare;\n',
         "a.rs": "use crate::declare;\ndeclare!(proofs);\n",
         "other.rs": "#[allow(unused_macros)]\nmacro_rules! declare { ($m:ident) => { struct $m; } }\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n'
                   "macro_rules! w { () => { macro_rules! v { () => { builders::declare!(proofs); } } v!(); }; }\nw!();\n"}),
-    ("x::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n'
                   'macro_rules! w { () => { macro_rules! v { () => { builders::declare_at!(x, "proofs.rs"); } } v!(); }; }\nw!();\n'}),
-    ("a::proofs::check", "a/proofs.rs", {
+    ("a/proofs.rs", {
         "lib.rs": '#[path = "a/proofs.rs"] mod readable;\nmod other;\nmacro_rules! w { ($m:ident) => { declare!($m); } }\nmod a;\n',
         "other.rs": "#[allow(unused_macros)]\nmacro_rules! declare { ($m:ident) => { struct $m; } }\n",
         "a.rs": "use builders::declare;\nw!(proofs);\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n' + CALL_PATH
                   + "macro_rules! via { ($($t:tt)*) => { call!($($t)*); }; }\nvia!(builders::declare, proofs);\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n' + CALL_PATH
                   + "macro_rules! via { ($m:ident) => { call!(builders::declare, $m); }; }\nvia!(proofs);\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n' + CALL_PATH
                   + "macro_rules! outer { () => { call!(builders::declare, proofs); }; }\nouter!();\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n'
                   "macro_rules! call { ($($mac:ident)::+, $m:ident) => { $($mac)::+!($m); }; }\ncall!(builders::declare, proofs);\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\nuse builders::declare;\n'
                   "macro_rules! call { ($mac:ident $bang:tt $m:ident) => { $mac $bang ($m); }; }\ncall!(declare ! proofs);\n"}),
-    ("proofs::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\n'
                   "macro_rules! call { ($mac:ident, $m:ident) => { builders::$mac!($m); }; }\ncall!(declare, proofs);\n"}),
-    # A route under a function body or a const _ block, which the record does not read, keeps its own name.
-    ("f::m::again::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\nfn f() {\n    mod m {\n        #[path = "../proofs.rs"]\n        mod again;\n    }\n}\n',
         # rustc resolves src/m/../proofs.rs only when src/m exists.
         "m/.keep": ""}),
-    ("f::m::again::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\nfn f() {\n    mod m { include!("sub/items.rs"); }\n}\n',
         "sub/items.rs": '#[path = "../proofs.rs"]\nmod again;\n'}),
-    ("_::readable::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": '#[path = "proofs.rs"] mod readable;\nconst _: () = {\n    #[path = "proofs.rs"]\n    mod readable;\n};\n'}),
-    ("_::x::check", "proofs.rs", {
+    ("proofs.rs", {
         "lib.rs": 'include!("proofs.rs");\nconst _: () = {\n    #[path = "proofs.rs"]\n    mod x;\n};\n'}),
 ]
 # Each crate invokes a macro that rustc resolves to a local one that declares no module, through a glob import, a
-# module path, and a definition that shadows one passing the name to the builders crate. Each records.
-READABLE_ROUTES = [
+# module path, and a definition that shadows one passing the name to the builders crate. Kani compiles the harness once.
+ONCE = [
     ("a/proofs.rs", {
         "lib.rs": "mod a;\nmacro_rules! declare { ($m:ident) => { fn $m() {} } }\npub(crate) use declare;\n",
         "a.rs": "mod proofs;\nuse super::*;\ndeclare!(proofs);\n"}),
@@ -259,27 +260,45 @@ fn sample_range() {
     assert "    +let n = u32::from(kani::any_where::<u8, _>(|n| *n != 0));" in changed
 
 
-def kani_routes(work):
-    """Kani's own harness list decides whether a harness compiles through a route the record does not read."""
+def kani_compiled(work):
+    """Kani's own build decides which harnesses compile from a file, and how many times."""
     write_crate(work / "builders", {"lib.rs": BUILDERS})
-    for number, (name, harness, files) in enumerate(HIDDEN_ROUTES):
-        crate = work / f"routes-{number}"
-        write_crate(crate, {**files, harness: HARNESS}, '[dependencies]\nbuilders = { path = "../builders" }\n\n')
-        refused = run(1, "baseline.py", "record", work / f"routes-{number}.json", crate / "src" / harness)
-        assert f"Kani compiles {name} from this file, but no route that the record reads gives that name" in refused, refused
-    for number, (harness, files) in enumerate(READABLE_ROUTES):
-        crate = work / f"readable-{number}"
-        write_crate(crate, {**files, harness: HARNESS}, '[dependencies]\nbuilders = { path = "../builders" }\n\n')
-        run(0, "baseline.py", "record", work / f"readable-{number}.json", crate / "src" / harness)
-    switched = work / "switched"
-    write_crate(switched, {"lib.rs": '#[cfg(feature = "proofs")]\nmod proofs;\n', "proofs.rs": HARNESS})
-    manifest = switched / "Cargo.toml"
-    manifest.write_text(manifest.read_text() + '\n[features]\ndefault = ["proofs"]\nproofs = []\n')
-    record = work / "switched.json"
-    run(0, "baseline.py", "record", record, switched / "src/proofs.rs")
+    dependency = '[dependencies]\nbuilders = { path = "../builders" }\n\n'
+
+    def recorded(name, files, harness, copies, features=""):
+        crate, record = work / name, work / f"{name}.json"
+        write_crate(crate, {**files, harness: HARNESS}, dependency + features)
+        run(0, "baseline.py", "record", record, crate / "src" / harness)
+        entry = json.loads(record.read_text())["models"][str((crate / "src" / harness).resolve())]
+        assert entry["compiled"] == ["harness check"] * copies, (name, entry)
+        return crate, record
+
+    for number, (harness, files) in enumerate(TWICE):
+        crate, record = recorded(f"twice-{number}", files, harness, 2)
+        if number == 0:
+            run(0, "baseline.py", "compare", record)
+            # Without the macro's declaration, Kani compiles one copy.
+            (crate / "src/a.rs").write_text("")
+            assert "  not compiled harness check\n" in run(1, "baseline.py", "compare", record)
+    for number, (harness, files) in enumerate(ONCE):
+        recorded(f"once-{number}", files, harness, 1)
+    # A module that only a macro declares compiles once.
+    _, record = recorded("built", {"lib.rs": "builders::declare!(proofs);\n"}, "proofs.rs", 1)
     run(0, "baseline.py", "compare", record)
+    # A #[path] file behind a default feature stops compiling when Cargo.toml drops the feature.
+    crate, record = recorded("switched", {"lib.rs": '#[cfg(feature = "proofs")]\n#[path = "checks/proofs.rs"]\nmod proofs;\n'},
+                             "checks/proofs.rs", 1, '[features]\ndefault = ["proofs"]\nproofs = []\n\n')
+    run(0, "baseline.py", "compare", record)
+    manifest = crate / "Cargo.toml"
     manifest.write_text(manifest.read_text().replace('default = ["proofs"]', "default = []"))
     assert "  not compiled harness check\n" in run(1, "baseline.py", "compare", record)
+    # A file that no target loads compiles nowhere, so it is recorded and compared as not checked against Kani.
+    orphan, record = work / "orphan", work / "orphan.json"
+    write_crate(orphan, {"lib.rs": "", "proofs.rs": HARNESS})
+    assert f"  not checked against Kani: Kani compiles none of this file's harnesses in {orphan.resolve()}\n" in run(
+        0, "baseline.py", "record", record, orphan / "src/proofs.rs")
+    compared = run(0, "baseline.py", "compare", record)
+    assert "NOT CHECKED " in compared and "  not compiled now harness check\n" in compared, compared
 
 
 with tempfile.TemporaryDirectory(prefix="formal-baseline-") as directory:
@@ -289,5 +308,5 @@ with tempfile.TemporaryDirectory(prefix="formal-baseline-") as directory:
     fairness_subscript(Path(directory))
     kani_ownership(Path(directory))
     kani_generator_width(Path(directory))
-    kani_routes(Path(directory))
+    kani_compiled(Path(directory))
 print("ok: the baseline rejects narrowed checks and assumptions even when the real verifiers pass")
