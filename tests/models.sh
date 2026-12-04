@@ -249,11 +249,18 @@ if grep -q '^PASS ' "$work/frozen.out"; then
 fi
 rejected bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean | tee "$work/frozen.out"
 grep -q 'sorryAx' "$work/frozen.out"
+# A statement weakened while its proof uses sorry still fails as a changed statement.
+sed 's|: (n : Nat) → n = n := fun _ => rfl|: True := sorry|' "$work/frozen/proved" > "$work/frozen/Model/Frozen.lean"
+rejected bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean | tee "$work/frozen.out"
+grep -q '1 unfinished proofs (sorry)' "$work/frozen.out"
+grep -q '^FROZEN Frozen.property: statement changed' "$work/frozen.out"
 cp "$work/frozen/proved" "$work/frozen/Model/Frozen.lean"
 bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean
+cp "$work/frozen/Model/Frozen.statements" "$work/frozen/before-axiom.json"
 printf 'axiom cheat : False\ntheorem bogus : False := cheat\n' >> "$work/frozen/Model/Frozen.lean"
 rejected bash "$scripts/lean-check.sh" "$work/frozen" --freeze Model/Frozen.lean | tee "$work/frozen.out"
 grep -q '^AXIOMS ' "$work/frozen.out"
+cmp "$work/frozen/before-axiom.json" "$work/frozen/Model/Frozen.statements"
 
 cat > "$work/frozen/Model/Frozen.lean" <<'EOF'
 namespace Frozen

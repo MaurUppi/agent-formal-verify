@@ -602,6 +602,43 @@ for (const [label, changed] of [
   });
 }
 
+test("the Lean checker compares frozen statements while a proof uses sorry", () => {
+  const audit = statementAudit(statement("property"), statement("step", "definition", "Nat", "one"));
+  const { project, check } = leanFixture("lake-sorry.log", { audit });
+  assert.equal(check(["--freeze", "Model.lean"]).status, 0);
+  const weaker = statementAudit("AXIOMS 'property' depends on axioms: #[sorryAx]", statement("property", "theorem", "weaker"),
+    statement("step", "definition", "Nat", "one"));
+  const result = check(["Model.lean"], weaker);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, [
+    `FAIL ${project} (Model.lean only): 1 unfinished proofs (sorry), 1 declarations on an added axiom, lake exit 0`,
+    "warning: Model.lean:69:8: declaration uses `sorry`",
+    "AXIOMS 'property' depends on axioms: #[sorryAx]",
+    `FAIL ${project} (Model.lean only): frozen statements differ or could not be checked`,
+    "FROZEN property: statement changed",
+    "  old: type",
+    "  new: weaker",
+  ].join("\n") + "\n");
+});
+
+test("the Lean checker compares frozen statements beside an added axiom, and --freeze records nothing then", () => {
+  const audit = statementAudit(statement("property"), statement("step", "definition", "Nat", "one"));
+  const { project, check } = leanFixture("lake-search.log", { audit });
+  assert.equal(check(["--freeze", "Model.lean"]).status, 0);
+  const path = join(project, "Model.statements");
+  const record = readFileSync(path, "utf8");
+  const cheat = statementAudit("AXIOMS 'property' depends on axioms: #[cheat]", statement("property", "theorem", "weaker"),
+    statement("step", "definition", "Nat", "one"));
+  const result = check(["Model.lean"], cheat);
+  assert.equal(result.status, 1);
+  includes(result.stdout, "AXIOMS 'property' depends on axioms: #[cheat]\n" +
+    `FAIL ${project} (Model.lean only): frozen statements differ or could not be checked\nFROZEN property: statement changed\n`);
+  const frozen = check(["--freeze", "Model.lean"], cheat);
+  assert.equal(frozen.status, 1);
+  excludes(frozen.stdout, "FROZEN ");
+  assert.equal(readFileSync(path, "utf8"), record);
+});
+
 test("legacy opaque records require review and explicit re-freezing", () => {
   const audit = statementAudit(statement("step", "opaque", "Nat", "one"));
   const { project, check } = leanFixture("lake-search.log", { audit });
