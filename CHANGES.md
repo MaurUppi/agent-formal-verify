@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+When a Lean build fails, `lean-check.sh` now prints Lean's error messages, up to 40 lines of them, before the last 40 lines of the build log, with a line such as `... 22 lines left out` between them. Before, it printed only the last 40 lines. Lean writes `#eval` output and the messages of later declarations after an error, so a model with more than about 40 such lines lost the `error:` line that said why the build failed (#442). The output is unchanged when every error is among the last 40 lines.
+
 ## 0.4.25 - Kani baseline records the module path of each compiled harness copy
 
 `scripts/baseline.py record` now keeps Kani's name for each copy of a harness that Kani compiles, which holds the module path that loads the file, such as `proofs::check`. `compare` prints `compiled harness <name> as <new paths> instead of <old paths>` when copies compile under other module paths, as when an edit drops one `mod` declaration of the file and adds another. Before, such an edit printed `UNCHANGED` (#436). A record that 0.4.24 wrote, or one that `move` wrote, holds no module paths and still counts the copies of each harness, until the file is recorded again. A Rust target's reference read grows by 618 bytes, to 27,367.
