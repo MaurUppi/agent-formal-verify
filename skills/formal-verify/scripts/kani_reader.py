@@ -377,6 +377,8 @@ def compiled_problems(path, surface, recorded=None, copies=None):
         for item in sorted(copies.keys() | now.keys()):
             before, after = Counter(copies.get(item, ())), Counter(now.get(item, ()))
             gone, came = sorted((before - after).elements()), sorted((after - before).elements())
-            lines += [f"  compiled {item} as {new} instead of {old}" for old, new in zip(gone, came)]
+            # Kani's names do not say which new copy replaced which old one, so the line names all of each.
+            if gone and came:
+                lines.append(f"  compiled {item} as {', '.join(came)} instead of {', '.join(gone)}")
     lines += [f"  not compiled {item}" for item in sorted((Counter(recorded or ()) - Counter(compiled)).elements())]
     return lines, compiled, now

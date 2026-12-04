@@ -439,6 +439,9 @@ class KaniKind:
         return (isinstance(compiled, list) and all(isinstance(name, str) for name in compiled)
                 and isinstance(copies, dict) and all(isinstance(names, list) for names in copies.values())
                 and all(isinstance(name, str) for names in copies.values() for name in names)
+                # Each copy that copies names is one item in compiled.
+                and ("copies" not in entry or "compiled" in entry
+                     and sorted(item for item, names in copies.items() for _ in names) == sorted(compiled))
                 and isinstance(entry.get("partial", False), bool))
 
     def moved(self, entry, module, new, existing):

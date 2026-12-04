@@ -512,9 +512,20 @@ test("a copy that Kani compiles under another name is changed, while a record wi
   assert.equal(swapped.status, 1);
   assert.deepEqual(lines(swapped), [`CHANGED ${proofs}`, "  compiled harness a as again::a instead of proofs::a", "SUMMARY 0 unchanged, 1 changed"]);
   compiles(dir, "src/proofs.rs", ["again::a"]);
-  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  compiled harness a as again::a instead of proofs::a", "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  compiled harness a as again::a instead of proofs::a, proofs::a", "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
+  // Kani's names do not say which new copy replaced which old one, so the line names every one of each.
+  compiles(dir, "src/proofs.rs", ["c5::a", "z9::a"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  compiled harness a as c5::a, z9::a instead of proofs::a, proofs::a", "SUMMARY 0 unchanged, 1 changed"]);
+  // A record whose copies disagree with its compiled list, as only a hand edit writes, is malformed.
+  const disagreeing = JSON.parse(readFileSync(record, "utf8"));
+  disagreeing.models[proofs].copies = { "harness a": ["proofs::a"] };
+  writeFileSync(record, JSON.stringify(disagreeing));
+  const malformed = baseline(dir, "compare", record);
+  assert.equal(malformed.status, 1);
+  assert.equal(malformed.stdout, `FAIL baseline: ${record}: malformed entry for ${proofs}\n`);
+  disagreeing.models[proofs].copies = { "harness a": ["proofs::a", "proofs::a"] };
   // A record that holds no names, as 0.4.24 and move write, counts the copies of each harness.
-  const data = JSON.parse(readFileSync(record, "utf8"));
+  const data = disagreeing;
   delete data.models[proofs].copies;
   writeFileSync(record, JSON.stringify(data));
   compiles(dir, "src/proofs.rs", ["proofs::a", "again::a"]);
