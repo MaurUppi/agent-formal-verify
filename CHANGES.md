@@ -4,7 +4,7 @@
 
 When a Lean build fails, `lean-check.sh` now prints the build's error messages from Lean and Lake, up to 40 lines of them, before the last 40 lines of the build log. A line such as `... 22 lines left out` marks each run of two or more lines that it leaves out. Before, it printed only the last 40 lines. Lean writes `#eval` output and the messages of later declarations after an error, so a model with more than about 40 such lines lost the `error:` line that said why the build failed (#442). The output is unchanged when every error is among the last 40 lines.
 
-A `.statements` record no longer holds where a `sorry` sits. Lean labels each `sorry` with a name that holds its line and column, so the recorded value of a definition holding a `sorry` changed when a line above it moved, and a second `--freeze` rewrote it (#446). The record still changes when the definition's body does. A record frozen before this change that holds such a definition reads as changed until it is frozen again.
+A `.statements` record no longer holds where a `sorry` sits. Lean labels each `sorry` with a name that holds its line and column, so the recorded value of a definition holding a `sorry` changed when a line above it moved, and a second `--freeze` rewrote it (#446). The record still changes when the definition's body does. A record frozen before this change that holds such a definition differs from one frozen after it, so the next `--freeze` rewrites that entry once.
 
 ## 0.4.25 - Kani baseline records the module path of each compiled harness copy
 

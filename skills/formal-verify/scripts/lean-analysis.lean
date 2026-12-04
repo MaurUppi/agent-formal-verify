@@ -72,7 +72,8 @@ private partial def positionFree (env : Lean.Environment) : Lean.Expr → Lean.E
   | e@(.app f a) => match e.getAppFn with
     | head@(.const n _) =>
       -- Lean labels a sorry with a name that holds its line and column: sorryAx (Lean.Name → α) b label.
-      if n == ``sorryAx && e.getAppNumArgs ≥ 3 && e.getArg! 0 matches .forallE _ (.const ``Lean.Name []) _ _ then
+      if n == ``sorryAx && e.getAppNumArgs ≥ 3 && e.getArg! 0 matches .forallE _ (.const ``Lean.Name []) _ _
+          && (e.getArg! 2).name?.any (·.eraseMacroScopes matches .str _ "_sorry") then
         Lean.mkAppN (positionFree env head) ((e.getAppArgs.map (positionFree env)).set! 2 (.const `_sorry []))
       else if (shown env n).getRoot == `_match then
         Lean.mkAppN (positionFree env head) (e.getAppArgs.map (positionFree env ∘ nameless))
