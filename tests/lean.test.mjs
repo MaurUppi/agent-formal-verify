@@ -639,6 +639,15 @@ test("the Lean checker compares frozen statements beside an added axiom, and --f
   assert.equal(readFileSync(path, "utf8"), record);
 });
 
+test("the Lean checker compares no frozen statements when the audit fails", () => {
+  const { check } = leanFixture("lake-sorry.log", { audit: statementAudit(statement("property")) });
+  assert.equal(check(["--freeze", "Model.lean"]).status, 0);
+  const result = check(["Model.lean"], "error: unknown constant");
+  assert.equal(result.status, 1);
+  includes(result.stdout, "the axiom audit did not run or found no declarations:");
+  excludes(result.stdout, "FROZEN ");
+});
+
 test("legacy opaque records require review and explicit re-freezing", () => {
   const audit = statementAudit(statement("step", "opaque", "Nat", "one"));
   const { project, check } = leanFixture("lake-search.log", { audit });
