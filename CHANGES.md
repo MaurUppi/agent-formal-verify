@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+`scripts/baseline.py` now writes record format 3 and refuses a record in an earlier format. `compare`, `record` and `move` each fail on such a record with `unsupported record format; run record with a new record file`. Record the model files again into a new record file. The code that read a record made before harness bodies, the functions and methods beside a harness, `items in <module>`, `kani::any_where` input types, TLA+ imported modules or the TLA+ layout were recorded is removed, with the `previous baseline` lines it printed and the spacing repair for the Kani item names and bodies of older records. A Rust target's reference read shrinks by 541 bytes, to 27,664.
+
 A native Lean analysis cache inside a project now works on repeated whole-project checks. The compiler reads the helper on standard input. The checker also recognizes copies left by 0.4.21 and 0.4.22 when discovering model sources.
 
 Building a new native Lean analysis program now prunes only stale analysis builds and their abandoned build directories. Files, links and unrelated directories in `LEAN_ANALYSIS_CACHE` are preserved, including names beginning with `lean-analysis-`.

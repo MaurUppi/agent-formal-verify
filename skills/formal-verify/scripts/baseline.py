@@ -65,7 +65,7 @@ from lean_records import read_record as read_lean_record
 from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
 
-FORMAT = 2
+FORMAT = 3
 
 
 def lean_surface(path):
@@ -315,44 +315,14 @@ class TlaKind:
         return model_entry(self.name, tla_surface(path)), None
 
     def changes(self, entry, path):
-        old, new = entry["surface"], tla_surface(path)
-        lines = []
-        if not any(name.startswith("imports ") for name in old):
-            lines.append("  previous baseline did not track imported modules; review and record this matrix again")
-        if "TLA+ layout version" not in old:
-            lines.append("  previous baseline did not preserve TLA+ layout; review and record this matrix again")
         # Symmetry merges states, so an added symmetry line narrows what a run checks.
-        return lines + differences(old, new, ("symmetry",)), []
+        return differences(entry["surface"], tla_surface(path), ("symmetry",)), []
 
     def valid(self, entry):
         return True
 
     def moved(self, entry, module, new, existing):
         return model_entry(self.name, joined(entry["surface"], new, existing))
-
-
-def may_omit_generator_types(entry):
-    # Older entries used the same keys for plain assumptions and generator predicates.
-    return not entry.get("generator_types") and any(key.startswith("assume ") for key in entry["surface"])
-
-
-def predates_items(surface):
-    # Record gives each harness's module an items in <module>, so only an older record holds a harness without one.
-    return any(name.startswith("harness ") for name in surface) and not any(name.startswith("items in ") for name in surface)
-
-
-def compact_kani_record(surface, current):
-    """Earlier records kept spaces between punctuation even where Rust reads two separate operators."""
-    compact = {}
-    for name, value in surface.items():
-        if name not in current and (item := KANI_KEY.fullmatch(name)) and "<" in item[2]:
-            name = item[1] + normalized(item[2]) + (item[3] or "")
-        if name.startswith("body ") and value != current.get(name):
-            value = normalized(value)
-        if name in compact:
-            raise ValueError(f"operator spacing merges recorded items named {name}; review them and record the file again")
-        compact[name] = value
-    return compact
 
 
 def kani_references(surface):
@@ -401,9 +371,6 @@ class KaniKind:
     def entry(self, path):
         surface = kani_surface(path, self.reader)
         entry = model_entry(self.name, surface)
-        entry["generator_types"] = True
-        entry["helper_bodies"] = True
-        entry["method_bodies"] = True
         notes = [f"  route not read: {route.message}" for route in self.reader.unread(path)]
         # A harness that no longer compiles is recorded from its text alone; compare asks Kani again.
         try:
@@ -418,21 +385,8 @@ class KaniKind:
 
     def changes(self, entry, path):
         surface = kani_surface(path, self.reader)
-        recorded_surface = compact_kani_record(entry["surface"], surface)
-        lines = differences(recorded_surface, surface, ("assume", "stub"))
-        lines.extend(added_kani_bodies(recorded_surface, surface))
-        if may_omit_generator_types(entry):
-            lines.insert(0, "  previous baseline stored assumptions without distinguishing any_where input types; review the original assumptions and record this file again")
-        if any(name.startswith("harness ") and "body " + name.removeprefix("harness ") not in entry["surface"] for name in entry["surface"]):
-            lines.insert(0, "  previous baseline did not record harness bodies; review each harness body against the original revision and record this file again")
-        # A record's keys cannot show whether it read the functions beside its harnesses, so the entry says so.
-        if not entry.get("helper_bodies") and any(name.startswith("body ") and "harness " + name.removeprefix("body ") not in surface for name in surface):
-            lines.insert(0, "  previous baseline did not record the functions beside its harnesses; review each of them against the original revision and record this file again")
-        if not entry.get("method_bodies") and any(name.startswith("body ") and "<" in name for name in surface):
-            lines.insert(0, "  previous baseline did not record the methods beside its harnesses; review each of them against the original revision and record this file again")
-        if predates_items(entry["surface"]):
-            lines[:0] = [f"  previous baseline did not record {name}; review its uses, consts and macro calls against the original revision and record this file again"
-                         for name in surface if name.startswith("items in ")]
+        lines = differences(entry["surface"], surface, ("assume", "stub"))
+        lines.extend(added_kani_bodies(entry["surface"], surface))
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
@@ -453,8 +407,7 @@ class KaniKind:
     def valid(self, entry):
         compiled = entry.get("compiled", [])
         return (isinstance(compiled, list) and all(isinstance(name, str) for name in compiled)
-                and isinstance(entry.get("partial", False), bool) and isinstance(entry.get("generator_types", False), bool)
-                and isinstance(entry.get("helper_bodies", False), bool) and isinstance(entry.get("method_bodies", False), bool))
+                and isinstance(entry.get("partial", False), bool))
 
     def moved(self, entry, module, new, existing):
         surface, compiled = entry["surface"], entry.get("compiled")
@@ -462,9 +415,6 @@ class KaniKind:
             surface = renamed(surface, *module)
             compiled = compiled and list(renamed(dict.fromkeys(compiled), *module))
         surface = joined(surface, new, existing)
-        # The other part's items would hide that one part never recorded its own, so the merge keeps none.
-        if any(predates_items(part["surface"]) for part in (entry, existing) if part is not None):
-            surface = {name: value for name, value in surface.items() if not name.startswith("items in ")}
         partial = compiled is None or entry.get("partial", False)
         if existing is not None:
             # The merged list keeps the harnesses of each entry checked against Kani at record, and is partial when
@@ -473,12 +423,6 @@ class KaniKind:
             partial = partial or other is None or existing.get("partial", False)
             compiled = None if compiled is None and other is None else [*(other or []), *(compiled or [])]
         result = model_entry(self.name, surface)
-        if not any(may_omit_generator_types(part) for part in (entry, existing) if part is not None):
-            result["generator_types"] = True
-        if all(part.get("helper_bodies") for part in (entry, existing) if part is not None):
-            result["helper_bodies"] = True
-        if all(part.get("method_bodies") for part in (entry, existing) if part is not None):
-            result["method_bodies"] = True
         if compiled is not None:
             result["compiled"] = sorted(compiled)
             if partial:
