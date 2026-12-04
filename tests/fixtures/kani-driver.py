@@ -39,8 +39,6 @@ if "--only-codegen" in args:
 
     def start_line(name, source):
         # Kani names the line where the harness's item starts; the fixture takes the line of `fn <name>`.
-        if name in config.get("harnessLines", {}):
-            return config["harnessLines"][name]
         path = crate / source
         leaf = name.rsplit("::", 1)[-1]
         lines = path.read_text().splitlines() if path.is_file() else []

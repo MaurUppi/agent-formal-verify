@@ -435,7 +435,7 @@ class KaniKind:
         if module:
             surface = renamed(surface, *module)
             # Rename each copy of a harness that Kani compiles more than once.
-            names = {old: new for new, old in renamed({name: name for name in compiled or ()}, *module).items()}
+            names = {before: after for after, before in renamed({name: name for name in compiled or ()}, *module).items()}
             compiled = compiled and [names[name] for name in compiled]
         if existing is not None:
             merged, overlap = Surface(existing["surface"]), []
