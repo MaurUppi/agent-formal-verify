@@ -320,6 +320,11 @@ def item_path(name):
     return "::".join(part.removeprefix("r#") for part in name.split("::") if not ANONYMOUS.fullmatch(part))
 
 
+def cargo_package(path):
+    """Return the folder of the Cargo package nearest to path, or None when no folder above it holds a Cargo.toml."""
+    return next((folder for folder in path.parents if (folder / "Cargo.toml").is_file()), None)
+
+
 def compiled_problems(path, surface, recorded=None):
     """Return the lines on which the harnesses that Kani compiles from path disagree with surface and recorded, and an
     item `harness <owner>` for each copy of surface's harnesses that it compiles, sorted, or None for them when no
@@ -333,10 +338,11 @@ def compiled_problems(path, surface, recorded=None):
     Raises:
         ValueError: Kani is not installed, or cannot compile the package.
     """
-    package = next((folder for folder in path.parents if (folder / "Cargo.toml").is_file()), None)
+    package = cargo_package(path)
     if package is None:
         return [f"  not compiled {item}" for item in sorted(recorded or ())], None
-    source = rust_masks(path.read_text(encoding="utf-8"))
+    # rustc counts lines by \n alone, so the file is read without newline translation.
+    source = rust_masks(path.read_bytes().decode("utf-8"))
     mask = source.without_comments_or_strings
     owners = {KANI_KEY.fullmatch(item)[2] for item in surface if item.startswith("harness ")}
 
@@ -355,6 +361,9 @@ def compiled_problems(path, surface, recorded=None):
         found = [owner for owner, ending, first, last in headers if first <= harness.line <= last and name.endswith(ending)]
         if len(found) == 1:
             compiled.append(f"harness {found[0]}")
+        elif found:
+            lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where more than one "
+                         "harness that the record reads matches that name; put each harness on lines of its own")
         else:
             lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where the record reads "
                          "no harness of that name; put #[kani::proof] on a free function outside macro definitions")

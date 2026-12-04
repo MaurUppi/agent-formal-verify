@@ -54,7 +54,13 @@ sys.dont_write_bytecode = True
 
 import runner
 import tlc
-from kani_reader import KANI_FORM, KANI_KEY, compiled_problems, kani_surface
+from kani_reader import (
+    KANI_FORM,
+    KANI_KEY,
+    cargo_package,
+    compiled_problems,
+    kani_surface,
+)
 from lean_records import read_record as read_lean_record
 from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
@@ -390,6 +396,9 @@ class KaniKind:
             return entry, f"  not checked against Kani: {error}"
         if problems:
             raise ValueError(f"{path}: " + "; ".join(problem.strip().removeprefix("FAIL ") for problem in problems))
+        if names == [] and any(name.startswith("harness ") for name in surface):
+            # Kani builds no target that compiles the file's harnesses, so compare asks Kani again, as without Kani.
+            return entry, f"  not checked against Kani: Kani compiles none of this file's harnesses in {cargo_package(path)}"
         if names is not None:
             entry["compiled"] = names
         return entry, None

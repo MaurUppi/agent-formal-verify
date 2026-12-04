@@ -292,6 +292,13 @@ def kani_compiled(work):
     manifest = crate / "Cargo.toml"
     manifest.write_text(manifest.read_text().replace('default = ["proofs"]', "default = []"))
     assert "  not compiled harness check\n" in run(1, "baseline.py", "compare", record)
+    # A file that no target loads compiles nowhere, so it is recorded and compared as not checked against Kani.
+    orphan, record = work / "orphan", work / "orphan.json"
+    write_crate(orphan, {"lib.rs": "", "proofs.rs": HARNESS})
+    assert f"  not checked against Kani: Kani compiles none of this file's harnesses in {orphan.resolve()}\n" in run(
+        0, "baseline.py", "record", record, orphan / "src/proofs.rs")
+    compared = run(0, "baseline.py", "compare", record)
+    assert "NOT CHECKED " in compared and "  not compiled now harness check\n" in compared, compared
 
 
 with tempfile.TemporaryDirectory(prefix="formal-baseline-") as directory:

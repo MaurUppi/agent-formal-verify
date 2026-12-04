@@ -468,6 +468,38 @@ test("a harness that Kani compiles from two targets is recorded once for each, a
   assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
 });
 
+test("a file from which Kani compiles none of its harnesses is recorded as not checked against Kani", () => {
+  // No target loads the file, as with a missing mod declaration or a workspace root package that does not load it.
+  const dir = crate({ "Cargo.toml": cargoToml, "src/lib.rs": "", "src/proofs.rs": harness });
+  const [record, proofs] = ["record.json", "src/proofs.rs"].map((name) => join(dir, name));
+  compiles(dir, "src/proofs.rs", []);
+  const recorded = baseline(dir, "record", record, proofs);
+  assert.equal(recorded.status, 0, recorded.stdout);
+  assert.deepEqual(lines(recorded).slice(1), [`  not checked against Kani: Kani compiles none of this file's harnesses in ${dir}`]);
+  assert.equal(JSON.parse(readFileSync(record, "utf8")).models[proofs].compiled, undefined);
+  const notChecked = "  not checked against Kani at record, so compare cannot tell a harness that stopped compiling from one that never compiled";
+  const compared = baseline(dir, "compare", record);
+  assert.equal(compared.status, 0, compared.stdout);
+  assert.deepEqual(lines(compared), [`NOT CHECKED ${proofs}`, notChecked, "  not compiled now harness a", "SUMMARY 0 unchanged, 0 changed, 1 not checked"]);
+  compiles(dir, "src/proofs.rs", ["proofs::a"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`NOT CHECKED ${proofs}`, notChecked, "SUMMARY 0 unchanged, 0 changed, 1 not checked"]);
+});
+
+test("Kani's start line of a harness counts lines as rustc does, and a line that holds two matching harnesses is refused", () => {
+  // rustc ends a line only at \n, so a lone \r in a comment does not move the harness.
+  const dir = crate({ "Cargo.toml": cargoToml, "src/lib.rs": "mod proofs;\n", "src/proofs.rs": "// a\rb\rc\n#[kani::proof]\nfn a() {}\n" });
+  const [record, proofs] = ["record.json", "src/proofs.rs"].map((name) => join(dir, name));
+  compiles(dir, "src/proofs.rs", ["proofs::a"]);
+  assert.equal(baseline(dir, "record", record, proofs).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")).models[proofs].compiled, ["harness a"]);
+  // Kani names one line for both harnesses, and inner::check's name also ends with check's.
+  writeFileSync(proofs, "#[kani::proof] fn check() {} #[cfg(kani)] mod inner { #[kani::proof] fn check() {} }\n");
+  compiles(dir, "src/proofs.rs", ["proofs::check", "proofs::inner::check"]);
+  const refused = baseline(dir, "record", join(dir, "other.json"), proofs);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, `FAIL baseline: ${proofs}: Kani compiles proofs::inner::check from line 1 of this file, where more than one harness that the record reads matches that name; put each harness on lines of its own\n`);
+});
+
 test("each harness that Kani compiles from a recorded file must be one that the record reads, and each copy must keep compiling", () => {
   const files = { "Cargo.toml": '[package]\nname = "p"\nversion = "0.1.0"\n', "src/lib.rs": '#[path = "proofs.rs"] mod readable;\n', "src/proofs.rs": "#[kani::proof]\nfn a() {}\n" };
   const compiledCrate = (compiled) => {

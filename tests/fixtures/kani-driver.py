@@ -41,7 +41,7 @@ if "--only-codegen" in args:
         # Kani names the line where the harness's item starts; the fixture takes the line of `fn <name>`.
         path = crate / source
         leaf = name.rsplit("::", 1)[-1]
-        lines = path.read_text().splitlines() if path.is_file() else []
+        lines = path.read_bytes().decode().split("\n") if path.is_file() else []
         return next((number for number, line in enumerate(lines, 1) if re.search(rf"\bfn\s+{re.escape(leaf)}\b", line)), 1)
 
     metadata = config.get("metadata", {"proof_harnesses": [
