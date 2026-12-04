@@ -648,7 +648,11 @@ test("each harness that Kani compiles from a recorded file must be one that the 
   const closure = compiledCrate(["readable::f::{closure#0}::g", "readable::f::_::h"]);
   writeFileSync(closure.proofs, "fn f() {\n    let _c = || {\n        #[kani::proof]\n        fn g() {}\n    };\n    const _: () = {\n        #[kani::proof]\n        fn h() {}\n    };\n}\n");
   assert.equal(baseline(closure.dir, "record", closure.record, closure.proofs).status, 0);
-  assert.deepEqual(JSON.parse(readFileSync(closure.record, "utf8")).models[closure.proofs].compiled, ["harness f::g", "harness f::h"]);
+  const anonymous = JSON.parse(readFileSync(closure.record, "utf8")).models[closure.proofs];
+  assert.deepEqual([anonymous.compiled, anonymous.copies], [["harness f::g", "harness f::h"], { "harness f::g": ["readable::f::g"], "harness f::h": ["readable::f::h"] }]);
+  // A closure added before g renumbers it, which changes no copy.
+  compiles(closure.dir, "src/proofs.rs", ["readable::f::{closure#1}::g", "readable::f::_::h"]);
+  assert.deepEqual(lines(baseline(closure.dir, "compare", closure.record)), [`UNCHANGED ${closure.proofs}`, "SUMMARY 1 unchanged, 0 changed"]);
 
   // move carries the compiled harnesses to the new file, renamed with --module, so compare still reports one switched off.
   const moved = compiledCrate(["readable::a"]);

@@ -362,7 +362,8 @@ def compiled_problems(path, surface, recorded=None, copies=None):
         name = "::" + item_path(harness.name)
         found = [owner for owner, ending, first, last in headers if first <= harness.line <= last and name.endswith(ending)]
         if len(found) == 1:
-            named.append((f"harness {found[0]}", harness.name))
+            # Adding a closure renumbers the {closure#n} segments after it, so a copy's name keeps none of them.
+            named.append((f"harness {found[0]}", item_path(harness.name)))
         elif found:
             lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where more than one "
                          "harness that the record reads matches that name; put each harness on lines of its own")
