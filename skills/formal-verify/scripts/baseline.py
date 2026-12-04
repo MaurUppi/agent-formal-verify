@@ -437,8 +437,8 @@ class KaniKind:
     def valid(self, entry):
         compiled, copies = entry.get("compiled", []), entry.get("copies", {})
         return (isinstance(compiled, list) and all(isinstance(name, str) for name in compiled)
-                and isinstance(copies, dict) and all(isinstance(names, list) and all(isinstance(name, str) for name in names)
-                                                     for names in copies.values())
+                and isinstance(copies, dict) and all(isinstance(names, list) for names in copies.values())
+                and all(isinstance(name, str) for names in copies.values() for name in names)
                 and isinstance(entry.get("partial", False), bool))
 
     def moved(self, entry, module, new, existing):

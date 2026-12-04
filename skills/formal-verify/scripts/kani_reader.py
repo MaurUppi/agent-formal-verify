@@ -371,14 +371,11 @@ def compiled_problems(path, surface, recorded=None, copies=None):
                          "no harness of that name; put #[kani::proof] on a free function outside macro definitions")
     compiled = sorted(item for item, _ in named)
     now = {item: sorted(name for owner, name in named if owner == item) for item in compiled}
-    if copies is None:
-        lost = Counter(recorded or ()) - Counter(compiled)
-    else:
-        lost = Counter()
+    if copies is not None:
+        recorded = [item for item, names in copies.items() for _ in names]
         for item in sorted(copies.keys() | now.keys()):
             before, after = Counter(copies.get(item, ())), Counter(now.get(item, ()))
             gone, came = sorted((before - after).elements()), sorted((after - before).elements())
             lines += [f"  compiled {item} as {new} instead of {old}" for old, new in zip(gone, came)]
-            lost[item] = len(gone) - len(came)
-    lines += [f"  not compiled {item}" for item in sorted(lost.elements())]
+    lines += [f"  not compiled {item}" for item in sorted((Counter(recorded or ()) - Counter(compiled)).elements())]
     return lines, compiled, now
