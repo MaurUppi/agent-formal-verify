@@ -308,30 +308,6 @@ test("a local TLA+ instance retains both its operator bodies and its substitutio
   assertChanged(recordedThenEdited(setup, "matrix", tla("Max <- Items", "Max <- Window")), "matrix", "BoundedQueue.tla");
 });
 
-test("pre-import TLA+ baselines require review and can be recorded again", () => {
-  const files = models();
-  assert.equal(baseline(files.dir, "record", files.record, files.matrix).status, 0);
-  const record = JSON.parse(readFileSync(files.record, "utf8"));
-  delete record.models[files.matrix].surface["imports BoundedQueue.tla"];
-  writeFileSync(files.record, JSON.stringify(record));
-  const compared = baseline(files.dir, "compare", files.record);
-  assert.equal(compared.status, 1);
-  assert.match(compared.stdout, /previous baseline did not track imported modules/);
-  assert.equal(baseline(files.dir, "record", files.record, files.matrix).status, 0);
-  assert.equal(baseline(files.dir, "compare", files.record).status, 0);
-});
-
-test("a pre-layout TLA+ record requires review even if the model has only single-line definitions", () => {
-  const files = models();
-  assert.equal(baseline(files.dir, "record", files.record, files.matrix).status, 0);
-  const record = JSON.parse(readFileSync(files.record, "utf8"));
-  delete record.models[files.matrix].surface["TLA+ layout version"];
-  writeFileSync(files.record, JSON.stringify(record));
-  const result = baseline(files.dir, "compare", files.record);
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /did not preserve TLA\+ layout/);
-});
-
 test("indented LET definitions keep per-definition records for actions and properties", () => {
   const setup = (files) => {
     edit(files.spec, "         /\\ next' = next + 1", "         /\\ LET step == 1\n            IN next' = next + step");
@@ -1176,52 +1152,6 @@ test("a harness at the root records each module's other items apart, even when a
   assert.deepEqual([surface["items in crate"], surface["items in m"]], ["mod m{}", "use super::*;"]);
 });
 
-const unrecordedItems = "  previous baseline did not record items in proofs; review its uses, consts and macro calls against the original revision and record this file again";
-
-test("a record without the other items beside its harnesses is changed once, and unchanged after it is recorded again", () => {
-  const files = models();
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  rewriteStatements(files.record, (record) => {
-    delete record.models[files.rust].surface["items in proofs"];
-  });
-  // The record holds no items to compare the added use with, so only the line asking for a new record shows it.
-  shadowedByUse(files);
-  const { result, out } = compared(files);
-  assert.equal(result.status, 1);
-  assert.deepEqual(out, [`CHANGED ${files.rust}`, unrecordedItems, "SUMMARY 0 unchanged, 1 changed"]);
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  assertUnchanged(compared(files), "rust");
-});
-
-test("a record without the other items beside its harnesses, moved onto a recorded file, is changed", () => {
-  const files = models();
-  const old = join(files.dir, "verify/lib.rs");
-  mkdirSync(join(files.dir, "verify"));
-  const extra = "    #[kani::proof]\n    fn extra() {}\n";
-  writeFileSync(old, `#[cfg(kani)]\nmod proofs {\n${extra}}\n`);
-  assert.equal(baseline(files.dir, "record", files.record, files.rust, old).status, 0);
-  rewriteStatements(files.record, (record) => {
-    delete record.models[old].surface["items in proofs"];
-  });
-  edit(files.rust, "    fn inputs()", `${extra}\n    fn inputs()`);
-  rmSync(old);
-  assert.equal(baseline(files.dir, "move", files.record, old, files.rust).status, 0);
-  assertChanged(compared(files), "rust", unrecordedItems);
-});
-
-test("a record without the functions beside its harnesses is changed once, and unchanged after it is recorded again", () => {
-  const files = models();
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  rewriteStatements(files.record, (record) => {
-    const entry = record.models[files.rust];
-    delete entry.helper_bodies;
-    delete entry.surface["body proofs::inputs"];
-  });
-  assertChanged(compared(files), "rust", "previous baseline did not record the functions beside its harnesses");
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  assertUnchanged(compared(files), "rust");
-});
-
 // The template with its state built by `impl kani::Arbitrary` in mod proofs, whose method `any` returns body.
 const arbitrary = (body) => (files) => {
   rust("let state = State { next: kani::any(), consumed: kani::any() };", "let state: State = kani::any();")(files);
@@ -1263,20 +1193,6 @@ test("a Kani assumption in a method records under the method's owner", () => {
     assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0, source);
     assert.ok(item in JSON.parse(readFileSync(files.record, "utf8")).models[files.rust].surface, source);
   }
-});
-
-test("a record without the methods beside its harnesses is changed once, and unchanged after it is recorded again", () => {
-  const files = models();
-  anyState(files);
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  rewriteStatements(files.record, (record) => {
-    const entry = record.models[files.rust];
-    delete entry.method_bodies;
-    delete entry.surface[`body ${anyOwner}`];
-  });
-  assertChanged(compared(files), "rust", "previous baseline did not record the methods beside its harnesses");
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  assertUnchanged(compared(files), "rust");
 });
 
 test("method owners distinguish literal const arguments", () => {
@@ -1352,50 +1268,11 @@ test("reformatting or commenting a Kani harness body is unchanged, and whitespac
   assertChanged(recordedThenEdited(message, "rust", rust('"a b"', '"a  b"')), "rust", claimBody);
 });
 
-test("rustfmt spacing between assignment and borrow compares unchanged with older Kani records", () => {
+test("rustfmt spacing between assignment and borrow compares unchanged", () => {
   const files = models();
   edit(files.rust, "assert!(invariant(window, after));", "let borrowed=&after; assert!(invariant(window, *borrowed));");
   assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   edit(files.rust, "borrowed=&after", "borrowed = &after");
-  assertUnchanged(compared(files), "rust");
-  rewriteStatements(files.record, (record) => {
-    const surface = record.models[files.rust].surface;
-    const item = "body proofs::claim_keeps_invariant";
-    surface[item] = surface[item].replace("borrowed=&after", "borrowed= &after");
-  });
-  assertUnchanged(compared(files), "rust");
-});
-
-test("old method names with a spaced reference type still match their Kani bodies and covers", () => {
-  const files = models();
-  writeFileSync(files.rust, [
-    "struct Input(u8);",
-    "#[cfg(kani)] mod proofs { use super::Input;",
-    "impl From<&Input> for Input { fn from(old: &Input) -> Self { kani::cover!(old.0 == 0); Self(old.0) } }",
-    "#[kani::proof] fn check() { let x = Input(kani::any()); assert_eq!(Input::from(&x).0, x.0); } }",
-  ].join("\n"));
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  rewriteStatements(files.record, (record) => {
-    const surface = record.models[files.rust].surface;
-    const methods = Object.keys(surface).filter((item) => item.includes("From<&Input>"));
-    assert.equal(methods.length, 2);
-    for (const item of methods) {
-      surface[item.replace("From<&Input>", "From< &Input>")] = surface[item];
-      delete surface[item];
-    }
-  });
-  assertUnchanged(compared(files), "rust");
-});
-
-test("a record without harness bodies is changed once, and unchanged after it is recorded again", () => {
-  const files = models();
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
-  rewriteStatements(files.record, (record) => {
-    const surface = record.models[files.rust].surface;
-    for (const name of Object.keys(surface).filter((item) => item.startsWith("body "))) delete surface[name];
-  });
-  assertChanged(compared(files), "rust", "previous baseline did not record harness bodies");
-  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
   assertUnchanged(compared(files), "rust");
 });
 
@@ -1629,12 +1506,21 @@ test("a malformed record fails", () => {
   assert.ok(lines(result)[0].startsWith("FAIL baseline:"));
 });
 
-test("records without execution context are rejected rather than compared as current records", () => {
+test("a record in an earlier format is refused by compare, record and move", () => {
   const files = models();
-  writeFileSync(files.record, JSON.stringify({ format: 1, models: {} }));
-  const result = baseline(files.dir, "compare", files.record);
-  assert.equal(result.status, 1);
-  assert.ok(result.stdout.includes("unsupported record format"));
+  assert.equal(baseline(files.dir, "record", files.record, files.rust).status, 0);
+  const current = JSON.parse(readFileSync(files.record, "utf8"));
+  const moved = join(files.dir, "moved.rs");
+  for (const format of [1, 2]) {
+    const older = JSON.stringify({ ...current, format });
+    writeFileSync(files.record, older);
+    for (const args of [["compare", files.record], ["record", files.record, files.rust], ["move", files.record, files.rust, moved]]) {
+      const result = baseline(files.dir, ...args);
+      assert.equal(result.status, 1, `${format} ${args[0]}`);
+      assert.ok(result.stdout.includes("unsupported record format; run record with a new record file"), result.stdout);
+      assert.equal(readFileSync(files.record, "utf8"), older, `${format} ${args[0]}`);
+    }
+  }
 });
 
 test("an unknown extension and a missing record file are usage errors", () => {
