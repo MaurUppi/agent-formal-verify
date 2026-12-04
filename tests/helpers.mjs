@@ -24,6 +24,9 @@ export const logs = join(root, "tests/fixtures");
 export const includes = (text, part) => assert.ok(text.includes(part), `${JSON.stringify(text)} lacks ${JSON.stringify(part)}`);
 export const excludes = (text, part) => assert.ok(!text.includes(part), `${JSON.stringify(text)} has ${JSON.stringify(part)}`);
 
+// Drop the " in 0.1s" that the matrix runner puts on a run's line, so two outputs compare equal when only the times differ.
+export const untimed = (text) => text.replace(/ in \d+\.\ds(?=[:\n])/g, "");
+
 // Keep the checker's stdout separate while its stderr reader exits after the first progress line.
 export function disconnectProgress(script, options) {
   const pipeline = 'exec 3>&1; python3 -B - 2>&1 >&3 3>&- | head -n 1 >&2; exit "${PIPESTATUS[0]}"';

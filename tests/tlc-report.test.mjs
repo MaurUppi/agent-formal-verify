@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "n
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import vm from "node:vm";
-import { excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
+import { excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts, untimed } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -432,7 +432,7 @@ test("tlc-matrix.sh writes HTML report for mixed PASS, FAIL, and reach WITNESS w
 
   assert.equal(without.status, 1);
   assert.equal(withReport.status, without.status);
-  assert.equal(withReport.stdout, without.stdout);
+  assert.equal(untimed(withReport.stdout), untimed(without.stdout));
   assert.ok(existsSync(reportPath), "expected HTML report file to be created");
   const html = readFileSync(reportPath, "utf8");
   includes(html, "<span>Engine: <code>TLC 2.19 (custom JAR)</code></span>");

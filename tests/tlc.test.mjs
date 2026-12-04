@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { assertProcessStopped, command, disconnectProgress, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts } from "./helpers.mjs";
+import { assertProcessStopped, command, disconnectProgress, excludes, fakeEverystate, fakeTlc, fixture, includes, logs, removeFixtures, root, run, scripts, untimed } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -550,7 +550,7 @@ test("the matrix runner reduces the trace of an invariant violation", () => {
   const { matrix } = matrixFixture(["spec a/One.tla", "check INVARIANTS Small", "run n=4 | N=4"], 'cat "$TLC_LOG"; exit 12');
   const result = matrix();
   assert.equal(result.status, 1);
-  includes(result.stdout, "FAIL One n=4: Error: Invariant Small is violated.");
+  includes(untimed(result.stdout), "FAIL One n=4: Error: Invariant Small is violated.");
   includes(result.stdout, "--- state 4: Step\n    x = 3\n");
   excludes(result.stdout, "/\\ y = 1");
 });
@@ -561,7 +561,17 @@ test("the matrix runner reports the final state count, not a progress line's", (
     'echo "Model checking completed. No error has been found."',
     'echo "274591352 states generated, 91733851 distinct states found, 0 states left on queue."',
   ].join("\n"));
-  assert.equal(matrix().stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=450 91733851 distinct states found\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
+  assert.equal(untimed(matrix().stdout), "ENGINE TLC 2.19 (custom JAR)\nPASS One n=450 91733851 distinct states found\nSUMMARY 1 of 1 runs passed, 91733851 distinct states in total\n");
+});
+
+test("a passing run's line ends with its wall time and the SUMMARY line has none", () => {
+  const { matrix } = matrixFixture(["spec a/One.tla", "run n=1 | N=1"]);
+  assert.match(matrix().stdout, /^ENGINE .*\nPASS One n=1 4 distinct states found in \d+\.\ds\nSUMMARY 1 of 1 runs passed, 4 distinct states in total\n$/);
+});
+
+test("a failing run's line gives its wall time before the colon", () => {
+  const { matrix } = matrixFixture(["spec a/One.tla", "check INVARIANTS Small", "run n=4 | N=4"], 'cat "$TLC_LOG"; exit 12');
+  assert.match(matrix().stdout, /^FAIL One n=4 in \d+\.\ds: Error: Invariant Small is violated\.$/m);
 });
 
 test("the matrix runner totals the passing runs and their state counts", () => {
@@ -627,7 +637,7 @@ test("the matrix runner reads a matrix that holds bytes that are not UTF-8", () 
   writeFileSync(join(dir, "checks.matrix"), Buffer.concat([Buffer.from("# caf"), Buffer.from([0xe9]), Buffer.from("\nspec a/One.tla\nrun n=1 | N=1\n")]));
   const result = matrix();
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  includes(result.stdout, "PASS One n=1 4 distinct states found\n");
+  includes(untimed(result.stdout), "PASS One n=1 4 distinct states found\n");
 });
 
 test("the matrix runner fails a run line without a bar instead of inventing a constant", () => {
@@ -831,7 +841,8 @@ test("a symmetry line adds SYMMETRY to each run and reach check of its section, 
   assert.deepEqual(calls.slice(0, 2), ["SYMMETRY Perms\n", "SYMMETRY Perms\nINVARIANTS Small\n"]);
   assert.match(calls[2], /^SYMMETRY Perms\nINVARIANT Reach[a-f0-9]+Negated\n$/);
   assert.deepEqual(calls.slice(3), ["none\n", ""]);
-  assert.equal(result.stdout, [
+  assert.match(result.stdout, /^PASS One first 4 distinct states found under symmetry Perms in \d+\.\ds$/m);
+  assert.equal(untimed(result.stdout), [
     "ENGINE TLC 2.19 (custom JAR)",
     "PASS One first 4 distinct states found under symmetry Perms",
     "PASS One second 4 distinct states found under symmetry Perms",
@@ -850,7 +861,7 @@ test("a failing run or reach check under symmetry names the operator before the 
   ].join("\n"), "tlc-invariant.log");
   const result = matrix();
   assert.equal(result.status, 1, result.stdout);
-  includes(result.stdout, "\nFAIL One n=4 under symmetry Perms: Error: Invariant Small is violated.\n");
+  assert.match(result.stdout, /\nFAIL One n=4 under symmetry Perms in \d+\.\ds: Error: Invariant Small is violated\.\n/);
   includes(result.stdout, "\nFAIL One reach Full n=4 under symmetry Perms: the model never reaches this state\n");
 });
 
@@ -1022,7 +1033,7 @@ test("a cfg keyword as a whole value, a whole set element or in a string, and a 
   ], 'for last; do :; done\ncat "$(dirname "$last")/MC.cfg" "$last" >> "$TASK_TRACE"\n' + reachJava);
   const result = matrix();
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  includes(result.stdout, "PASS One n=1 4 distinct states found\n");
+  includes(untimed(result.stdout), "PASS One n=1 4 distinct states found\n");
   includes(result.stdout, "PASS One reach INIT n=1: shortest trace 2 states (1 transitions)\n");
   const calls = readFileSync(join(dir, "calls"), "utf8");
   includes(calls, 'CONSTANTS\n  N = 1\n  Mode = INIT\n  Kinds = {TYPE,{VIEW},CONSTANTS}\n  Tag = "INVARIANT"\n  Note = "a,PROPERTIES"\nSPECIFICATION Spec\n');
@@ -1039,10 +1050,10 @@ test("the matrix runner strips trailing spaces and tabs before | in run labels",
   const result = matrix();
   assert.equal(result.status, 1);
   includes(result.stdout, "FAIL run 'before-spec' before any spec line\n");
-  includes(result.stdout, "PASS One small-case 4 distinct states found\n");
-  includes(result.stdout, "PASS One multi  word 4 distinct states found\n");
+  includes(untimed(result.stdout), "PASS One small-case 4 distinct states found\n");
+  includes(untimed(result.stdout), "PASS One multi  word 4 distinct states found\n");
   const filtered = matrix(["small-case"]);
-  assert.equal(filtered.stdout, "ENGINE TLC 2.19 (custom JAR)\nFAIL run 'before-spec' before any spec line\nPASS One small-case 4 distinct states found\nSUMMARY 1 of 1 runs passed, 4 distinct states in total\n");
+  assert.equal(untimed(filtered.stdout),"ENGINE TLC 2.19 (custom JAR)\nFAIL run 'before-spec' before any spec line\nPASS One small-case 4 distinct states found\nSUMMARY 1 of 1 runs passed, 4 distinct states in total\n");
 });
 
 test("invalid TLC_TIMEOUT settings are reported as unavailable without starting TLC", () => {
@@ -1109,7 +1120,7 @@ test("timed-out TLC runs terminate their child process and report ordinary failu
     TASK_PID_FILE: pidFile,
   });
   assert.equal(result.status, 1);
-  includes(result.stdout, "FAIL One n=1: TLC timed out after 1s; set TLC_TIMEOUT to change the limit");
+  assert.match(result.stdout, /^FAIL One n=1 in \d+\.\ds: TLC timed out after 1s; set TLC_TIMEOUT to change the limit$/m);
   includes(result.stdout, "Progress(1)");
   includes(result.stdout, "FAIL One reach Full n=1: TLC did not complete the reach check");
   excludes(result.stdout, "the model never reaches this state");
@@ -1144,16 +1155,16 @@ test("long TLC runs forward elapsed time and Progress updates to stderr without 
   };
   const result = spawnSync("python3", ["-B", "-c", script], options);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
+  assert.equal(untimed(result.stdout), "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 500 distinct states found\nSUMMARY 1 of 1 runs passed, 500 distinct states in total\n");
   assert.match(result.stderr, /\[tlc\] One n=1: \d+s elapsed: Progress\(42\)/);
   const silent = spawnSync("sh", ["-c", 'exec python3 -B -c "$1" 2>&-', "sh", script], options);
   assert.equal(silent.status, 0, silent.stdout);
-  assert.equal(silent.stdout, result.stdout);
+  assert.equal(untimed(silent.stdout), untimed(result.stdout));
 
   const disconnected = disconnectProgress(script, options);
   assert.match(disconnected.stderr, /\[tlc\] One n=1: \d+s elapsed/);
   assert.equal(disconnected.status, 0, disconnected.stdout);
-  assert.equal(disconnected.stdout, result.stdout);
+  assert.equal(untimed(disconnected.stdout), untimed(result.stdout));
 });
 
 function runTlcRunner(dir, javaBody, matrixLines, extraEnv = {}, keepResults = true) {
@@ -1243,7 +1254,7 @@ test("tlc.main without TLC_HTML_REPORT parses no trace and does not load the rep
     env: { ...process.env, JAVA: java, TLC_JAR: join(dir, "tools.jar") },
   });
   assert.equal(result.status, 0, result.stderr);
-  includes(result.stdout, "FAIL One bad: Error: Invariant");
+  includes(untimed(result.stdout), "FAIL One bad: Error: Invariant");
   includes(result.stdout, "PASS One reach Full bad: shortest trace 2 states (1 transitions)");
   includes(result.stdout, "--- state 1: Initial predicate");
   assert.match(result.stdout, /\nSTATUS 1 False\n$/);
@@ -1504,7 +1515,7 @@ test("everystate timeouts stop the binary, report everystate in messages, and fo
     TASK_PID_FILE: pidFile,
   });
   assert.equal(timedOut.status, 1);
-  includes(timedOut.stdout, "FAIL One n=1: everystate timed out after 1s; set TLC_TIMEOUT to change the limit");
+  includes(untimed(timedOut.stdout), "FAIL One n=1: everystate timed out after 1s; set TLC_TIMEOUT to change the limit");
   includes(timedOut.stdout, "FAIL One reach Full n=1: everystate did not complete the reach check");
   const pid = Number(readFileSync(pidFile, "utf8").trim());
   assertProcessStopped(pid);
@@ -1531,7 +1542,7 @@ test("everystate timeouts stop the binary, report everystate in messages, and fo
     env: { ...process.env, TLC_ENGINE: "everystate", EVERYSTATE: progressEs, JAVA: join(dir, "no-such-java") },
   });
   assert.equal(streamed.status, 0, streamed.stderr + streamed.stdout);
-  assert.equal(streamed.stdout, "ENGINE everystate 0.4.6\nPASS One n=1 200 distinct states found\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
+  assert.equal(untimed(streamed.stdout), "ENGINE everystate 0.4.6\nPASS One n=1 200 distinct states found\nSUMMARY 1 of 1 runs passed, 200 distinct states in total (everystate 0.4.6)\n");
   assert.match(streamed.stderr, /\[everystate\] One n=1: \d+s elapsed: Progress\(9\)/);
 });
 
