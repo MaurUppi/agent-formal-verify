@@ -1,8 +1,10 @@
 # Changes
 
-## 0.4.23 - Kani harnesses checked without playback until one fails, Lean analysis cache fixes, and baseline record format 3
+## Unreleased
 
 `scripts/baseline.py` now records the text of each module that holds a Kani harness, from its attributes to the end of its block, as the item `module <path>`. When a harness sits at the file's root, `module crate` holds the whole file. This replaces the items `body <function>` and `items in <module>`, and the Kani forms owned by functions in those modules. `compare` reads two texts as equal when they differ only in comments and in the whitespace that a reformat can change. It prints a changed module as a diff of its lines without their indentation. Any other edit inside such a module prints `CHANGED`, which now includes an added `kani::cover!` and an edit to the module's attributes. An added harness is left out of its module's text, and prints `added harness <name>` only when its name occurs in recorded code. A Kani form outside those modules is recorded by its text, without the function that holds it, so moving one between two functions there prints nothing. A form in a macro or outside any function there is now recorded, where it failed the record before. `move` joins the texts of a module that both files record, the new file's first. A Rust target's reference read shrinks by 1,213 bytes, to 26,451.
+
+## 0.4.23 - Kani harnesses checked without playback until one fails, Lean analysis cache fixes, and baseline record format 3
 
 `scripts/baseline.py` now writes record format 3 and refuses a record in an earlier format. `compare`, `record` and `move` each fail on such a record with `unsupported record format; run record with a new record file`. Record the model files again into a new record file. The code that read a record made before harness bodies, the functions and methods beside a harness, `items in <module>`, `kani::any_where` input types, TLA+ imported modules or the TLA+ layout were recorded is removed, with the `previous baseline` lines it printed and the spacing repair for the Kani item names and bodies of older records. A Rust target's reference read shrinks by 541 bytes, to 27,664.
 
