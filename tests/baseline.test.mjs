@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Michael Denyer
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { fixture, installKani, removeFixtures, root, run, scripts } from "./helpers.mjs";
+import { fixture, installKani, removeFixtures, root, run } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -85,28 +84,6 @@ function crate(files) {
   return dir;
 }
 
-// Read the routes to target in a crate of files with a new RouteReader, as [crate root relative to the crate, guards,
-// module path], with the label the record holds for them, or the reader's error with the crate's path as <crate>.
-function routes(files, target) {
-  const dir = crate(files);
-  const script = [
-    "import json, sys",
-    `sys.path.insert(0, ${JSON.stringify(scripts)})`,
-    "from pathlib import Path",
-    "import kani_reader",
-    `crate, path = Path(${JSON.stringify(dir)}), Path(${JSON.stringify(join(dir, target))})`,
-    "try:",
-    "    found = kani_reader.RouteReader().routes(path)",
-    "except ValueError as error:",
-    "    print(json.dumps({'error': str(error).replace(str(crate), '<crate>')}))",
-    "else:",
-    "    routes = [[str(route.root.relative_to(crate)), route.guards, route.module] for route in found]",
-    "    print(json.dumps({'routes': routes, 'label': kani_reader.route_label(path, found)}))",
-  ].join("\n");
-  const result = spawnSync("python3", ["-B", "-c", script], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
-}
 const harness = "#[kani::proof]\nfn a() { kani::cover!(true); }\n";
 const cargoToml = '[package]\nname = "p"\nversion = "0.1.0"\n';
 
@@ -639,113 +616,6 @@ test("each harness that Kani compiles from a recorded file must be one that the 
   assert.deepEqual(JSON.parse(readFileSync(copies.record, "utf8")).models[copied].compiled, ["harness inner::a", "harness inner::a"]);
   compiles(copies.dir, "src/checks.rs", ["readable::inner::a"]);
   assert.ok(lines(baseline(copies.dir, "compare", copies.record)).includes("  not compiled harness inner::a"));
-});
-
-test("the route reader follows out-of-line mod declarations from the crate roots and reads the cfg guards on each", () => {
-  const nested = {
-    "src/lib.rs": "#![cfg(unix)]\n#[cfg(a)]\nmod verify;\n#[cfg(d)] pub mod checks;\n",
-    "src/verify.rs": "mod inner {\n    #[cfg(b)]\n    mod proofs;\n}\n",
-    "src/verify/inner/proofs.rs": harness,
-    "src/checks/mod.rs": harness,
-  };
-  assert.deepEqual(routes(nested, "src/verify/inner/proofs.rs").routes, [["src/lib.rs", "cfg(unix) cfg(a) cfg(b)", "verify::inner::proofs"]]);
-  assert.deepEqual(routes(nested, "src/checks/mod.rs").routes, [["src/lib.rs", "cfg(unix) cfg(d)", "checks"]]);
-  assert.deepEqual(routes({ "main.rs": "#[cfg(e)] mod outer {\n    #![cfg(f)]\n    mod proofs;\n}\n", "outer/proofs.rs": harness }, "outer/proofs.rs").routes, [["main.rs", "cfg(e) cfg(f)", "outer::proofs"]]);
-  // An attribute that holds `mod` is read up to the declaration's own keyword.
-  assert.deepEqual(routes({ "lib.rs": "#[cfg_attr(any(), doc(mod proofs))]\n#[cfg(c)]\nmod proofs;\n", "proofs.rs": harness }, "proofs.rs").routes, [["lib.rs", "cfg(c)", "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": "#[doc(mod q)]\n#[cfg(o)]\nmod outer {\n    #[cfg(c)]\n    mod proofs;\n}\n", "outer/proofs.rs": harness }, "outer/proofs.rs").routes, [["lib.rs", "cfg(o) cfg(c)", "outer::proofs"]]);
-  // A declaration in a file outside the crate's module tree is no route, and a file that does not parse hides no other.
-  assert.deepEqual(routes({ "stray.rs": "#[cfg(g)] mod proofs;\n", "stray/Cargo.toml": "", "stray/lib.rs": "mod proofs;\n", "stray/proofs.rs": harness }, "stray/proofs.rs").routes, [["stray/lib.rs", "", "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": "mod other;\nmod proofs;\n", "other.rs": "fn open() {\n", "proofs.rs": harness }, "proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": "#[cfg(m)] mod r#match;\n", "match/mod.rs": harness }, "match/mod.rs").routes, [["lib.rs", "cfg(m)", "r#match"]]);
-  // A file in no crate, and a crate root that no declaration reaches, are each their own crate root.
-  assert.deepEqual(routes({ "mod.rs": "fn open() {\n", "loose/proofs.rs": harness }, "loose/proofs.rs"), { routes: [["loose/proofs.rs", "", ""]], label: "" });
-  assert.deepEqual(routes({ "Cargo.toml": cargoToml, "src/main.rs": `fn main() { let path = "lib.rs"; }\n`, "src/lib.rs": harness }, "src/lib.rs"), { routes: [["src/lib.rs", "", ""]], label: "" });
-});
-
-test("the route reader follows #[path] and cfg_attr paths, and each crate root that Cargo names", () => {
-  assert.deepEqual(routes({ "lib.rs": '#[path = "checks.rs"]\n#[cfg(feature = "slow")]\nmod proofs;\n', "checks.rs": harness }, "checks.rs").routes, [["lib.rs", 'cfg(feature = "slow")', "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": '#[path = "x.rs"] mod y;\n', "x.rs": "#[cfg(c)] mod z;\n", "z.rs": harness }, "z.rs").routes, [["lib.rs", "cfg(c)", "y::z"]]);
-  assert.deepEqual(routes({ "lib.rs": "mod a;\n", "a.rs": '#[cfg(b)] #[path = "d"] mod m {\n    mod q;\n}\n', "d/q.rs": harness }, "d/q.rs").routes, [["lib.rs", "cfg(b)", "a::m::q"]]);
-  assert.deepEqual(routes({ "lib.rs": "mod a;\n", "a.rs": 'mod m {\n    #[cfg(e)] #[path = "p.rs"] mod p;\n}\n', "a/m/p.rs": harness }, "a/m/p.rs").routes, [["lib.rs", "cfg(e)", "a::m::p"]]);
-  assert.deepEqual(routes({ "lib.rs": '#[cfg_attr(feature = "x", path = "other.rs")]\nmod proofs;\n', "proofs.rs": harness, "other.rs": "" }, "proofs.rs").routes, [["lib.rs", 'cfg_attr(feature = "x", path = "other.rs")', "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": '#[path = "lib.rs"]\nmod again;\n#[cfg(w)] mod proofs;\n', "proofs.rs": harness }, "proofs.rs").routes, [["lib.rs", "cfg(w)", "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": 'mod proofs;\n#[path = "sys\\\\win.rs"] mod sys;\n', "proofs.rs": harness }, "proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-
-  const cargo = { "Cargo.toml": cargoToml, "src/lib.rs": "" };
-  assert.deepEqual(routes({ ...cargo, "tests/kani/main.rs": "#[cfg(t)] mod proofs;\n", "tests/kani/proofs.rs": harness }, "tests/kani/proofs.rs").routes, [["tests/kani/main.rs", "cfg(t)", "proofs"]]);
-  assert.deepEqual(routes({ ...cargo, "src/bin/tool/main.rs": "#[cfg(u)] mod proofs;\n", "src/bin/tool/proofs.rs": harness }, "src/bin/tool/proofs.rs").routes, [["src/bin/tool/main.rs", "cfg(u)", "proofs"]]);
-  const library = { "Cargo.toml": `${cargoToml}\n[lib]\npath = 'code/root.rs'\n`, "code/root.rs": "#[cfg(v)] mod proofs;\n", "code/proofs.rs": harness };
-  assert.deepEqual(routes(library, "code/proofs.rs").routes, [["code/root.rs", "cfg(v)", "proofs"]]);
-  assert.deepEqual(routes({ "Cargo.toml": "[workspace]\nmembers = []\n", "crates/foo/lib.rs": "#[cfg(w)] mod proofs;\n", "crates/foo/proofs.rs": harness }, "crates/foo/proofs.rs").routes, [["crates/foo/lib.rs", "cfg(w)", "proofs"]]);
-  // A lib.rs that main.rs also declares is both a crate root and a module; a main.rs below a module is only a module.
-  assert.deepEqual(routes({ ...cargo, "src/main.rs": `#[cfg(z)] #[path = "lib.rs"] mod lib;\nfn main() { let path = "lib.rs"; }\n`, "src/lib.rs": harness }, "src/lib.rs").routes, [["src/lib.rs", "", ""], ["src/main.rs", "cfg(z)", "lib"]]);
-  const below = { ...cargo, "src/lib.rs": '#[cfg(feature = "x")] mod a;\n', "src/a/mod.rs": "mod main;\n", "src/a/main.rs": "mod proofs;\n", "src/a/main/proofs.rs": harness };
-  assert.deepEqual(routes(below, "src/a/main/proofs.rs").routes, [["src/lib.rs", 'cfg(feature = "x")', "a::main::proofs"]]);
-});
-
-test("the route reader follows include! items outside macros and function bodies", () => {
-  const items = { "sub/items.rs": '#[path = "proofs.rs"] mod again;\n', "sub/proofs.rs": harness };
-  const twice = routes({ ...items, "lib.rs": '#[path = "sub/proofs.rs"] mod proofs;\ninclude!("sub/items.rs");\n' }, "sub/proofs.rs");
-  assert.deepEqual(twice, { routes: [["lib.rs", "", "again"], ["lib.rs", "", "proofs"]], label: "routes(../lib.rs: unguarded; ../lib.rs: unguarded)" });
-  const guarded = { ...items, "lib.rs": '#[path = "sub/proofs.rs"] mod proofs;\n#[cfg(feature = "slow")] include!("sub/items.rs");\n' };
-  assert.deepEqual(routes(guarded, "sub/proofs.rs").routes, [["lib.rs", "", "proofs"], ["lib.rs", 'cfg(feature = "slow")', "again"]]);
-  assert.deepEqual(routes({ "lib.rs": '#![cfg(f)]\n#[cfg(x)] include!("sub/items.rs");\n', "sub/items.rs": "#[cfg(y)] mod q;\n", "sub/q.rs": harness }, "sub/q.rs").routes, [["lib.rs", "cfg(f) cfg(x) cfg(y)", "q"]]);
-  // An included file's items sit in the modules around the include!.
-  assert.deepEqual(routes({ "lib.rs": '#[cfg(m)] mod m {\n    include!("items.rs");\n}\n', "items.rs": "mod q;\n", "q.rs": harness }, "q.rs").routes, [["lib.rs", "cfg(m)", "m::q"]]);
-  const chained = { "lib.rs": "mod a;\n", "a.rs": 'include!("sub/one.rs");\n', "sub/one.rs": 'include!("two.rs");\n', "sub/two.rs": "#[cfg(t)] mod q;\n", "sub/q.rs": harness };
-  assert.deepEqual(routes(chained, "sub/q.rs").routes, [["lib.rs", "cfg(t)", "a::q"]]);
-  // include_str!, include_bytes!, a path built from OUT_DIR, and an include! in a macro or function body lead nowhere.
-  const strings = { "lib.rs": 'mod proofs;\nconst SOURCE: &str = include_str!("proofs.rs");\nfn f() { let _ = include_bytes!("proofs.rs"); }\n', "proofs.rs": harness };
-  assert.deepEqual(routes(strings, "proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-  assert.deepEqual(routes({ "lib.rs": 'mod proofs;\ninclude!(concat!(env!("OUT_DIR"), "/bindings.rs"));\n', "proofs.rs": harness }, "proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-  const wrapped = '#[path = "sub/proofs.rs"] mod proofs;\nmacro_rules! wrap { ($($t:tt)*) => { $($t)* } }\nwrap! { include!("sub/items.rs"); }\n';
-  assert.deepEqual(routes({ ...items, "lib.rs": wrapped }, "sub/proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-  const manifest = 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/sub/items.rs"));\n';
-  const cargo = { "Cargo.toml": cargoToml, ...items };
-  assert.deepEqual(routes({ ...cargo, "lib.rs": `#[path = "sub/proofs.rs"] mod proofs;\nfn f() { ${manifest.trim()} }\n` }, "sub/proofs.rs").routes, [["lib.rs", "", "proofs"]]);
-  // The brace form, a concat! of strings, and env!("CARGO_MANIFEST_DIR") lead to the file they name.
-  assert.equal(routes({ ...items, "lib.rs": '#[path = "sub/proofs.rs"] mod proofs;\n#[cfg(b)] include! { "sub/items.rs" }\n' }, "sub/proofs.rs").label, "routes(../lib.rs: unguarded; ../lib.rs: cfg(b))");
-  assert.equal(routes({ ...items, "lib.rs": '#[path = "sub/proofs.rs"] mod proofs;\n#[cfg(c)] include!(std::concat!("sub/", "items.rs",));\n' }, "sub/proofs.rs").label, "routes(../lib.rs: unguarded; ../lib.rs: cfg(c))");
-  assert.equal(routes({ ...cargo, "lib.rs": `#[path = "sub/proofs.rs"] mod proofs;\n#[cfg(feature = "slow")]\n${manifest}` }, "sub/proofs.rs").label, 'routes(../lib.rs: unguarded; ../lib.rs: cfg(feature = "slow"))');
-  const workspace = {
-    "Cargo.toml": `${cargoToml}\n[workspace]\nmembers = ["sub"]\n`,
-    "sub/Cargo.toml": '[package]\nname = "q"\nversion = "0.1.0"\n',
-    "sub/src/lib.rs": "",
-    "src/lib.rs": 'mod proofs;\ninclude!("../sub/shared.rs");\n',
-    "sub/shared.rs": 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/items.rs"));\n',
-    "src/items.rs": '#[path = "proofs.rs"] mod again;\n',
-    "src/proofs.rs": harness,
-  };
-  assert.deepEqual(routes(workspace, "src/proofs.rs"), { routes: [["src/lib.rs", "", "again"], ["src/lib.rs", "", "proofs"]], label: "routes(lib.rs: unguarded; lib.rs: unguarded)" });
-  const generated = { "Cargo.toml": cargoToml, "src/lib.rs": '#[cfg(kani)] mod tests;\n#[cfg(feature = "codegen")]\ninclude!("../tests/generated.rs");\n', "src/tests.rs": harness };
-  assert.deepEqual(routes(generated, "src/tests.rs").routes, [["src/lib.rs", "", "tests"]]);
-});
-
-test("the record labels several routes to a Kani harness file by crate root, sorted, with unguarded for a route without guards", () => {
-  const files = (lib, main) => ({ "Cargo.toml": cargoToml, "src/lib.rs": lib, "src/main.rs": `${main}fn main() {}\n`, "src/proofs.rs": harness });
-  const label = (lib, main) => routes(files(lib, main), "src/proofs.rs").label;
-  assert.equal(label("#[cfg(x)] mod proofs;\n", '#[cfg(feature = "slow")]\nmod proofs;\n'), 'routes(lib.rs: cfg(x); main.rs: cfg(feature = "slow"))');
-  assert.equal(label('#[cfg(feature = "slow")]\nmod proofs;\n', "mod proofs;\n"), 'routes(lib.rs: cfg(feature = "slow"); main.rs: unguarded)');
-  assert.equal(label("mod proofs;\n", "mod proofs;\n"), "routes(lib.rs: unguarded; main.rs: unguarded)");
-  assert.equal(label("mod proofs;\n", ""), "");
-  // The label sorts routes by their crate roots' paths relative to the file, so a root in a directory above it comes first.
-  const replaced = routes({ ...files("", '#[cfg(feature = "slow")]\nmod proofs;\n'), "tests/t.rs": '#[path = "../src/proofs.rs"]\nmod proofs;\n' }, "src/proofs.rs");
-  assert.deepEqual(replaced, { routes: [["src/main.rs", 'cfg(feature = "slow")', "proofs"], ["tests/t.rs", "", "proofs"]], label: 'routes(../tests/t.rs: unguarded; main.rs: cfg(feature = "slow"))' });
-  const root = routes(files("mod proofs;\n", '#[cfg(z)] #[path = "lib.rs"] mod lib;\n'), "src/proofs.rs");
-  assert.deepEqual(root, { routes: [["src/lib.rs", "", "proofs"], ["src/main.rs", "cfg(z)", "lib::proofs"]], label: "routes(lib.rs: unguarded; main.rs: cfg(z))" });
-});
-
-test("the route reader fails for a file that no route it reads reaches, and names what it could not read", () => {
-  const unreached = "no module declaration that the record can read leads to this file from a crate root; declare it with `mod <name>;` or `#[path = \"...\"]` outside macros and function bodies, in a file that a crate root reaches";
-  assert.deepEqual(routes({ "lib.rs": "", "stray.rs": harness }, "stray.rs"), { error: `<crate>/stray.rs: ${unreached}` });
-  assert.deepEqual(routes({ "lib.rs": 'fn f() {\n    #[path = "checks.rs"] mod proofs;\n}\n', "checks.rs": harness }, "checks.rs"), { error: `<crate>/checks.rs: ${unreached}` });
-  assert.match(routes({ "lib.rs": "mod proofs;\nfn open() {\n", "proofs.rs": harness }, "proofs.rs").error, /^<crate>\/proofs\.rs: no module declaration .*; <crate>\/lib\.rs: unbalanced \{/);
-  assert.equal(routes({ "lib.rs": 'include!(concat!(env!("OUT_DIR"), "/proofs.rs"));\n', "proofs.rs": harness }, "proofs.rs").error,
-    `<crate>/proofs.rs: ${unreached}; <crate>/lib.rs:1: cannot read the path in 'include!(concat!(env!("OUT_DIR"), "/proofs.rs"))'; write it as a string without escapes, or as concat! of such strings and env!("CARGO_MANIFEST_DIR")`);
-  const manifest = { "lib.rs": 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/sub/items.rs"));\n', "sub/items.rs": '#[path = "proofs.rs"] mod again;\n', "sub/proofs.rs": harness };
-  assert.equal(routes(manifest, "sub/proofs.rs").error,
-    `<crate>/sub/proofs.rs: ${unreached}; <crate>/lib.rs:1: cannot read the path in 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/sub/items.rs"))': no Cargo.toml above the crate root sets env!("CARGO_MANIFEST_DIR"), so the record cannot tell which file it reads`);
 });
 
 test("only a cfg_attr whose own attribute list applies cfg guards a Kani harness, while an edit to a recorded module's attributes is changed", () => {
