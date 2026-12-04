@@ -325,22 +325,24 @@ def cargo_package(path):
     return next((folder for folder in path.parents if (folder / "Cargo.toml").is_file()), None)
 
 
-def compiled_problems(path, surface, recorded=None):
-    """Return the lines on which the harnesses that Kani compiles from path disagree with surface and recorded, and an
-    item `harness <owner>` for each copy of surface's harnesses that it compiles, sorted, or None for them when no
-    Cargo package holds path.
+def compiled_problems(path, surface, recorded=None, copies=None):
+    """Return the lines on which the harnesses that Kani compiles from path disagree with surface, recorded and copies,
+    an item `harness <owner>` for each copy of surface's harnesses that it compiles, sorted, and Kani's names for the
+    copies of each item, or None for both when no Cargo package holds path.
 
     Kani names the file and line of each harness that it compiles. The line must fall in the header of one of surface's
     harnesses, from its attributes to its body, whose qualified name ends Kani's name. Kani compiles a file that two
-    module declarations or two targets load once for each, so a harness can have several copies. A copy in recorded
-    that Kani no longer compiles was switched off.
+    module declarations or two targets load once for each, under the module path that each gives, so a harness can
+    have several copies. A copy in recorded that Kani no longer compiles was switched off. When copies holds the names
+    that Kani gave each item's copies at record, a copy that Kani now compiles under another name also changed, as
+    when one declaration that loads the file replaces another.
 
     Raises:
         ValueError: Kani is not installed, or cannot compile the package.
     """
     package = cargo_package(path)
     if package is None:
-        return [f"  not compiled {item}" for item in sorted(recorded or ())], None
+        return [f"  not compiled {item}" for item in sorted(recorded or ())], None, None
     # rustc counts lines by \n alone, so the file is read without newline translation.
     source = rust_masks(path.read_bytes().decode("utf-8"))
     mask = source.without_comments_or_strings
@@ -353,19 +355,30 @@ def compiled_problems(path, surface, recorded=None):
     headers = [(function.name, "::" + item_path(re.sub(r"\[\d+\]$", "", function.name)),
                 line(re.compile(r"[\s\ufeff]*").match(mask, function.start).end()), line(function.body))
                for function in rust_functions(source)[0] if function.name in owners]
-    lines, compiled = [], []
+    lines, named = [], []
     for harness in compiled_in(package):
         if harness.source != path:
             continue
         name = "::" + item_path(harness.name)
         found = [owner for owner, ending, first, last in headers if first <= harness.line <= last and name.endswith(ending)]
         if len(found) == 1:
-            compiled.append(f"harness {found[0]}")
+            named.append((f"harness {found[0]}", harness.name))
         elif found:
             lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where more than one "
                          "harness that the record reads matches that name; put each harness on lines of its own")
         else:
             lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where the record reads "
                          "no harness of that name; put #[kani::proof] on a free function outside macro definitions")
-    lines += [f"  not compiled {item}" for item in sorted((Counter(recorded or ()) - Counter(compiled)).elements())]
-    return lines, sorted(compiled)
+    compiled = sorted(item for item, _ in named)
+    now = {item: sorted(name for owner, name in named if owner == item) for item in compiled}
+    if copies is None:
+        lost = Counter(recorded or ()) - Counter(compiled)
+    else:
+        lost = Counter()
+        for item in sorted(copies.keys() | now.keys()):
+            before, after = Counter(copies.get(item, ())), Counter(now.get(item, ()))
+            gone, came = sorted((before - after).elements()), sorted((after - before).elements())
+            lines += [f"  compiled {item} as {new} instead of {old}" for old, new in zip(gone, came)]
+            lost[item] = len(gone) - len(came)
+    lines += [f"  not compiled {item}" for item in sorted(lost.elements())]
+    return lines, compiled, now

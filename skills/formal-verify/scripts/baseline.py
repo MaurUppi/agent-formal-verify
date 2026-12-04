@@ -25,7 +25,7 @@ change, and so is an added item whose kind narrows what is checked.
                #[kani::stub] outside those modules; added covers there are allowed, added assumes and stubs are
                changes. In a Cargo package, also each copy of a harness that Kani compiles from the file, which
                Kani names by file and line; each must be a harness the record reads, and a copy that no longer
-               compiles is a change.
+               compiles, or compiles under another module path, is a change.
 
 Usage:
   baseline.py record <record-file> <model-file>...   record these files, keep the other entries
@@ -391,7 +391,7 @@ class KaniKind:
         entry = model_entry(self.name, surface)
         # A harness that no longer compiles is recorded from its text alone; compare asks Kani again.
         try:
-            problems, names = compiled_problems(path, surface)
+            problems, names, copies = compiled_problems(path, surface)
         except ValueError as error:
             return entry, f"  not checked against Kani: {error}"
         if problems:
@@ -400,7 +400,7 @@ class KaniKind:
             # Kani builds no target that compiles the file's harnesses, so compare asks Kani again, as without Kani.
             return entry, f"  not checked against Kani: Kani compiles none of this file's harnesses in {cargo_package(path)}"
         if names is not None:
-            entry["compiled"] = names
+            entry["compiled"], entry["copies"] = names, copies
         return entry, None
 
     def changes(self, entry, path):
@@ -421,7 +421,7 @@ class KaniKind:
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
-            problems, names = compiled_problems(path, surface, entry.get("compiled"))
+            problems, names, _ = compiled_problems(path, surface, entry.get("compiled"), entry.get("copies"))
         except ValueError as error:
             if "compiled" in entry:
                 return [*lines, f"  FAIL {error}"], []
@@ -435,8 +435,10 @@ class KaniKind:
         return lines + problems, [unchecked, *(f"  not compiled now {item}" for item in missing)]
 
     def valid(self, entry):
-        compiled = entry.get("compiled", [])
+        compiled, copies = entry.get("compiled", []), entry.get("copies", {})
         return (isinstance(compiled, list) and all(isinstance(name, str) for name in compiled)
+                and isinstance(copies, dict) and all(isinstance(names, list) and all(isinstance(name, str) for name in names)
+                                                     for names in copies.values())
                 and isinstance(entry.get("partial", False), bool))
 
     def moved(self, entry, module, new, existing):
@@ -468,6 +470,8 @@ class KaniKind:
             other = existing.get("compiled") if existing["kind"] == self.name else None
             partial = partial or other is None or existing.get("partial", False)
             compiled = None if compiled is None and other is None else [*(other or []), *(compiled or [])]
+        # Kani names each copy by the module path that loads the file, which a move changes, so the moved entry drops
+        # those names and counts the copies of each harness until the file is recorded again.
         result = model_entry(self.name, surface)
         if compiled is not None:
             result["compiled"] = sorted(compiled)

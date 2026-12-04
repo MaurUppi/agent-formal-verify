@@ -500,6 +500,27 @@ test("Kani's start line of a harness counts lines as rustc does, and a line that
   assert.equal(refused.stdout, `FAIL baseline: ${proofs}: Kani compiles proofs::inner::check from line 1 of this file, where more than one harness that the record reads matches that name; put each harness on lines of its own\n`);
 });
 
+test("a copy that Kani compiles under another name is changed, while a record without Kani's names counts copies alone", () => {
+  const dir = crate({ "Cargo.toml": cargoToml, "src/lib.rs": "mod proofs;\n", "src/main.rs": "mod proofs;\nfn main() {}\n", "src/proofs.rs": harness });
+  const [record, proofs] = ["record.json", "src/proofs.rs"].map((name) => join(dir, name));
+  compiles(dir, "src/proofs.rs", ["proofs::a", "proofs::a"]);
+  assert.equal(baseline(dir, "record", record, proofs).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")).models[proofs].copies, { "harness a": ["proofs::a", "proofs::a"] });
+  // The binary's mod proofs; goes and the library loads the file a second time, as again.
+  compiles(dir, "src/proofs.rs", ["proofs::a", "again::a"]);
+  const swapped = baseline(dir, "compare", record);
+  assert.equal(swapped.status, 1);
+  assert.deepEqual(lines(swapped), [`CHANGED ${proofs}`, "  compiled harness a as again::a instead of proofs::a", "SUMMARY 0 unchanged, 1 changed"]);
+  compiles(dir, "src/proofs.rs", ["again::a"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  compiled harness a as again::a instead of proofs::a", "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
+  // A record that holds no names, as 0.4.24 and move write, counts the copies of each harness.
+  const data = JSON.parse(readFileSync(record, "utf8"));
+  delete data.models[proofs].copies;
+  writeFileSync(record, JSON.stringify(data));
+  compiles(dir, "src/proofs.rs", ["proofs::a", "again::a"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`UNCHANGED ${proofs}`, "SUMMARY 1 unchanged, 0 changed"]);
+});
+
 test("each harness that Kani compiles from a recorded file must be one that the record reads, and each copy must keep compiling", () => {
   const files = { "Cargo.toml": '[package]\nname = "p"\nversion = "0.1.0"\n', "src/lib.rs": '#[path = "proofs.rs"] mod readable;\n', "src/proofs.rs": "#[kani::proof]\nfn a() {}\n" };
   const compiledCrate = (compiled) => {
@@ -642,10 +663,13 @@ test("each harness that Kani compiles from a recorded file must be one that the 
   // move renames each copy of a harness that Kani compiles twice.
   const copies = compiledCrate(["readable::a", "proofs::a"]);
   assert.equal(baseline(copies.dir, "record", copies.record, copies.proofs).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(copies.record, "utf8")).models[copies.proofs].copies, { "harness a": ["proofs::a", "readable::a"] });
   const copied = join(copies.dir, "src/checks.rs");
   writeFileSync(copied, "mod inner {\n    #[kani::proof]\n    fn a() {}\n}\n");
   assert.equal(baseline(copies.dir, "move", copies.record, copies.proofs, copied, "--module", "crate", "inner").status, 0);
-  assert.deepEqual(JSON.parse(readFileSync(copies.record, "utf8")).models[copied].compiled, ["harness inner::a", "harness inner::a"]);
+  // A move changes the module path that Kani names each copy by, so the moved entry counts copies alone.
+  const movedCopies = JSON.parse(readFileSync(copies.record, "utf8")).models[copied];
+  assert.deepEqual([movedCopies.compiled, movedCopies.copies], [["harness inner::a", "harness inner::a"], undefined]);
   compiles(copies.dir, "src/checks.rs", ["readable::inner::a"]);
   assert.ok(lines(baseline(copies.dir, "compare", copies.record)).includes("  not compiled harness inner::a"));
 });
