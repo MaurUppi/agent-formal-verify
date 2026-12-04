@@ -32,9 +32,13 @@ function models() {
 // Kani is the fake that a test installs at dir/kani, or absent, whatever this machine has installed.
 const baseline = (dir, ...args) => run(dir, "baseline.py", args, { KANI_HOME: join(dir, "kani") });
 const lines = (result) => result.stdout.split("\n").filter(Boolean);
-// Install the fake Kani at dir/kani, compiling each of names from target.
-const compiles = (dir, target, names) =>
-  installKani(dir, { harnesses: Object.fromEntries(names.map((name) => [name, 1])), harnessSources: Object.fromEntries(names.map((name) => [name, target])) });
+// Install the fake Kani at dir/kani, compiling each of names from target, once for each time names holds it.
+const compiles = (dir, target, names) => {
+  const copies = {};
+  for (const name of names) copies[name] = (copies[name] ?? 0) + 1;
+  const each = (value) => Object.fromEntries(Object.keys(copies).map((name) => [name, value]));
+  return installKani(dir, { harnesses: each(1), harnessCopies: copies, harnessSources: each(target) });
+};
 
 function edit(path, from, to) {
   const text = readFileSync(path, "utf8");
@@ -451,37 +455,20 @@ test("a cfg that can switch a recorded Kani harness off is changed, and a cfg(ka
   assertChanged(kani, "rust", "changed module proofs", "+#[cfg( kani )]");
 });
 
-test("a cfg on the out-of-line mod declarations that lead to a recorded Kani harness file is changed", () => {
-  const both = crate({ "lib.rs": "#[cfg(kani)]\nmod proofs;\n", "proofs.rs": harness });
-  const [lib, proofs, record] = ["lib.rs", "proofs.rs", "record.json"].map((name) => join(both, name));
-  assert.equal(baseline(both, "record", record, lib, proofs).status, 0);
+test("a guard on the mod declaration that leads to a Kani harness file counts only through what Kani compiles", () => {
+  const dir = crate({ "Cargo.toml": cargoToml, "src/lib.rs": "#[cfg(kani)]\nmod proofs;\n", "src/proofs.rs": harness });
+  const [record, lib, proofs] = ["record.json", "src/lib.rs", "src/proofs.rs"].map((name) => join(dir, name));
+  compiles(dir, "src/proofs.rs", ["proofs::a"]);
+  assert.equal(baseline(dir, "record", record, proofs).status, 0);
+  assert.equal(JSON.parse(readFileSync(record, "utf8")).models[proofs].surface["harness a"], "");
+  // A guard that Kani's build satisfies, or a declaration moved into a macro, leaves the harness compiled.
   edit(lib, "mod proofs;", '#[cfg(feature = "slow-proofs")]\nmod proofs;');
-  const added = baseline(both, "compare", record);
-  assert.equal(added.status, 1);
-  assert.deepEqual(lines(added), [`UNCHANGED ${lib}`, `CHANGED ${proofs}`, "  changed harness a", "    old: ", '    new: cfg(feature = "slow-proofs")', "SUMMARY 1 unchanged, 1 changed"]);
-
-  // One run reads two harness files on different routes of one crate.
-  const nested = crate({
-    "src/lib.rs": "#![cfg(unix)]\n#[cfg(a)]\nmod verify;\n#[cfg(d)] pub mod checks;\n",
-    "src/verify.rs": "mod inner {\n    #[cfg(b)]\n    mod proofs;\n}\n",
-    "src/verify/inner/proofs.rs": harness,
-    "src/checks/mod.rs": harness,
-  });
-  const [inner, checks, nestedRecord] = ["src/verify/inner/proofs.rs", "src/checks/mod.rs", "record.json"].map((name) => join(nested, name));
-  assert.equal(baseline(nested, "record", nestedRecord, inner, checks).status, 0);
-  edit(join(nested, "src/lib.rs"), "#[cfg(a)]\n", "");
-  edit(join(nested, "src/lib.rs"), "#[cfg(d)] ", "");
-  assert.deepEqual(lines(baseline(nested, "compare", nestedRecord)), [
-    `CHANGED ${checks}`, "  changed harness a", "    old: cfg(unix) cfg(d)", "    new: cfg(unix)",
-    `CHANGED ${inner}`, "  changed harness a", "    old: cfg(unix) cfg(a) cfg(b)", "    new: cfg(unix) cfg(b)",
-    "SUMMARY 0 unchanged, 2 changed",
-  ]);
-
-  // record names each file it could not read on the way to a file that no route reaches.
-  const broken = crate({ "lib.rs": "mod proofs;\nfn open() {\n", "proofs.rs": harness });
-  const failed = baseline(broken, "record", join(broken, "record.json"), join(broken, "proofs.rs"));
-  assert.equal(failed.status, 1);
-  assert.match(failed.stdout, new RegExp(`^FAIL baseline: ${join(broken, "proofs.rs")}: no module declaration that the record can read leads to this file from a crate root; .*; ${join(broken, "lib.rs")}: unbalanced \\{`));
+  assertUnchanged(compared({ dir, record, rust: proofs }), "rust");
+  writeFileSync(lib, 'cfg_if::cfg_if! { if #[cfg(feature = "slow")] { mod proofs; } }\n');
+  assertUnchanged(compared({ dir, record, rust: proofs }), "rust");
+  // A guard that switches it off is changed.
+  compiles(dir, "src/proofs.rs", []);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
 });
 
 test("a cfg after an attribute that holds fn or mod is read up to the item's own keyword", () => {
@@ -492,30 +479,19 @@ test("a cfg after an attribute that holds fn or mod is read up to the item's own
   assertChanged(recordedThenEdited(module, "rust", rust("#[cfg(b)]\n", "")), "rust", "changed harness m::a", "old: cfg(b)");
 });
 
-test("compare fails for a recorded Kani harness file that its only readable route no longer reaches", () => {
-  const wrapped = crate({ "lib.rs": "mod proofs;\n", "proofs.rs": harness });
-  const [proofs, record] = ["proofs.rs", "record.json"].map((name) => join(wrapped, name));
-  assert.equal(baseline(wrapped, "record", record, proofs).status, 0);
-  writeFileSync(join(wrapped, "lib.rs"), "cfg_if::cfg_if! { if #[cfg(feature = \"slow\")] { mod proofs; } }\n");
-  const failed = baseline(wrapped, "compare", record);
-  assert.equal(failed.status, 1);
-  assert.equal(lines(failed)[0], `CHANGED ${proofs}`);
-  assert.match(lines(failed)[1], /^ {2}FAIL .*proofs\.rs: no module declaration that the record can read leads to this file/);
-});
-
-test("removing one of several routes to a Kani harness file is changed", () => {
+test("a harness that Kani compiles from two targets is recorded once for each, and losing one is changed", () => {
   const dir = crate({ "Cargo.toml": cargoToml, "src/lib.rs": "mod proofs;\n", "src/main.rs": '#[cfg(feature = "slow")]\nmod proofs;\nfn main() {}\n', "src/proofs.rs": harness });
   const [record, proofs] = ["record.json", "src/proofs.rs"].map((name) => join(dir, name));
-  compiles(dir, "src/proofs.rs", ["proofs::a"]);
+  compiles(dir, "src/proofs.rs", ["proofs::a", "proofs::a"]);
   assert.equal(baseline(dir, "record", record, proofs).status, 0);
-  assert.equal(JSON.parse(readFileSync(record, "utf8")).models[proofs].surface["harness a"], 'routes(lib.rs: unguarded; main.rs: cfg(feature = "slow"))');
-  writeFileSync(join(dir, "src/lib.rs"), "");
-  const result = baseline(dir, "compare", record);
-  assert.equal(result.status, 1, result.stdout);
-  assert.deepEqual(lines(result), [`CHANGED ${proofs}`, "  changed harness a", '    old: routes(lib.rs: unguarded; main.rs: cfg(feature = "slow"))', '    new: cfg(feature = "slow")', "SUMMARY 0 unchanged, 1 changed"]);
+  const entry = JSON.parse(readFileSync(record, "utf8")).models[proofs];
+  assert.deepEqual([entry.surface["harness a"], entry.compiled], ["", ["harness a", "harness a"]]);
+  assertUnchanged(compared({ dir, record, rust: proofs }), "rust");
+  compiles(dir, "src/proofs.rs", ["proofs::a"]);
+  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
 });
 
-test("each harness that Kani compiles from a recorded file must be on a route the record reads, and must keep compiling", () => {
+test("each harness that Kani compiles from a recorded file must be one that the record reads, and each copy must keep compiling", () => {
   const files = { "Cargo.toml": '[package]\nname = "p"\nversion = "0.1.0"\n', "src/lib.rs": '#[path = "proofs.rs"] mod readable;\n', "src/proofs.rs": "#[kani::proof]\nfn a() {}\n" };
   const compiledCrate = (compiled) => {
     const dir = realpathSync(fixture());
@@ -526,22 +502,32 @@ test("each harness that Kani compiles from a recorded file must be on a route th
     compiles(dir, "src/proofs.rs", compiled);
     return { dir, record: join(dir, "record.json"), proofs: join(dir, "src/proofs.rs") };
   };
-  const hiddenRoute = "Kani compiles proofs::a from this file, but no route that the record reads gives that name";
+  // A macro such as builders::declare!(proofs) compiles the file a second time, as proofs, so the record holds two
+  // copies of its harness, and losing one is changed.
+  const twice = compiledCrate(["readable::a", "proofs::a"]);
+  assert.equal(baseline(twice.dir, "record", twice.record, twice.proofs).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(twice.record, "utf8")).models[twice.proofs].compiled, ["harness a", "harness a"]);
+  compiles(twice.dir, "src/proofs.rs", ["readable::a"]);
+  assert.deepEqual(lines(baseline(twice.dir, "compare", twice.record)), [`CHANGED ${twice.proofs}`, "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
 
-  // A macro such as builders::declare!(proofs) compiles the file a second time, as proofs, which the record cannot read.
-  const hidden = compiledCrate(["readable::a", "proofs::a"]);
-  const refused = baseline(hidden.dir, "record", hidden.record, hidden.proofs);
+  // Kani compiles a harness on a line where the record reads none of that name, such as one that a macro builds.
+  const stray = "Kani compiles readable::b from line 1 of this file, where the record reads no harness of that name; put #[kani::proof] on a free function outside macro definitions";
+  const unread = compiledCrate(["readable::a", "readable::b"]);
+  const refused = baseline(unread.dir, "record", unread.record, unread.proofs);
   assert.equal(refused.status, 1);
-  assert.equal(refused.stdout, `FAIL baseline: ${hidden.proofs}: ${hiddenRoute}; declare the module with \`mod <name>;\` or \`#[path = "..."]\` outside macros and function bodies\n`);
+  assert.equal(refused.stdout, `FAIL baseline: ${unread.proofs}: ${stray}\n`);
 
   const readable = compiledCrate(["readable::a"]);
   assert.deepEqual(lines(baseline(readable.dir, "record", readable.record, readable.proofs)).slice(1), []);
   assert.deepEqual(JSON.parse(readFileSync(readable.record, "utf8")).models[readable.proofs].compiled, ["harness a"]);
   assert.deepEqual(lines(baseline(readable.dir, "compare", readable.record)), [`UNCHANGED ${readable.proofs}`, "SUMMARY 1 unchanged, 0 changed"]);
+  // Another copy adds a check, so it prints nothing.
   compiles(readable.dir, "src/proofs.rs", ["readable::a", "proofs::a"]);
+  assertUnchanged(compared({ dir: readable.dir, record: readable.record, rust: readable.proofs }), "rust");
+  compiles(readable.dir, "src/proofs.rs", ["readable::a", "readable::b"]);
   const added = lines(baseline(readable.dir, "compare", readable.record));
   assert.equal(added[0], `CHANGED ${readable.proofs}`);
-  assert.ok(added[1].startsWith(`  FAIL ${hiddenRoute}`), added[1]);
+  assert.ok(added[1].startsWith(`  FAIL ${stray}`), added[1]);
   // A cfg that the text does not show, such as a default feature removed from Cargo.toml, switches the harness off.
   compiles(readable.dir, "src/proofs.rs", []);
   assert.deepEqual(lines(baseline(readable.dir, "compare", readable.record)), [`CHANGED ${readable.proofs}`, "  not compiled harness a", "SUMMARY 0 unchanged, 1 changed"]);
@@ -580,15 +566,15 @@ test("each harness that Kani compiles from a recorded file must be on a route th
   assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  removed harness a", "  removed module crate", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
   writeFileSync(missing.proofs, files["src/proofs.rs"]);
   compiles(missing.dir, "src/proofs.rs", ["readable::a"]);
-  // A changed text part, or a harness that Kani compiles on a route that the record does not read, is still CHANGED.
+  // A changed text part, or a harness that Kani compiles where the record reads none, is still CHANGED.
   writeFileSync(missing.proofs, "#[kani::proof]\nfn a() { kani::assume(true); }\n");
   assert.deepEqual(lines(baseline(missing.dir, "compare", missing.record)), [`CHANGED ${missing.proofs}`, "  changed module crate", "    --- recorded", "    +++ now", "    @@ -1,2 +1,2 @@", "     #[kani::proof]", "    -fn a() {}", "    +fn a() { kani::assume(true); }", notChecked, "SUMMARY 0 unchanged, 1 changed"]);
   writeFileSync(missing.proofs, files["src/proofs.rs"]);
-  compiles(missing.dir, "src/proofs.rs", ["readable::a", "proofs::a"]);
-  const hiddenNow = baseline(missing.dir, "compare", missing.record);
-  assert.equal(hiddenNow.status, 1);
-  assert.equal(lines(hiddenNow)[0], `CHANGED ${missing.proofs}`);
-  assert.ok(lines(hiddenNow)[1].startsWith(`  FAIL ${hiddenRoute}`), hiddenNow.stdout);
+  compiles(missing.dir, "src/proofs.rs", ["readable::a", "readable::b"]);
+  const strayNow = baseline(missing.dir, "compare", missing.record);
+  assert.equal(strayNow.status, 1);
+  assert.equal(lines(strayNow)[0], `CHANGED ${missing.proofs}`);
+  assert.ok(lines(strayNow)[1].startsWith(`  FAIL ${stray}`), strayNow.stdout);
   // move onto a file that was checked against Kani keeps the merged entry unchecked, with that file's harnesses.
   const other = join(missing.dir, "src/other.rs");
   writeFileSync(other, "#[kani::proof]\nfn b() {}\n");
@@ -628,7 +614,7 @@ test("each harness that Kani compiles from a recorded file must be on a route th
     assert.deepEqual(lines(result), [`NOT CHECKED ${gated.proofs}`, notChecked, "  not compiled now harness big", "SUMMARY 0 unchanged, 0 changed, 1 not checked"]);
   }
 
-  // A closure or a const _ block adds an anonymous segment to Kani's name, which is not a route.
+  // A closure or a const _ block adds an anonymous segment to Kani's name.
   const closure = compiledCrate(["readable::f::{closure#0}::g", "readable::f::_::h"]);
   writeFileSync(closure.proofs, "fn f() {\n    let _c = || {\n        #[kani::proof]\n        fn g() {}\n    };\n    const _: () = {\n        #[kani::proof]\n        fn h() {}\n    };\n}\n");
   assert.equal(baseline(closure.dir, "record", closure.record, closure.proofs).status, 0);
@@ -644,90 +630,15 @@ test("each harness that Kani compiles from a recorded file must be on a route th
   assert.deepEqual(JSON.parse(readFileSync(moved.record, "utf8")).models[checks].compiled, ["harness inner::a"]);
   compiles(moved.dir, "src/checks.rs", []);
   assert.deepEqual(lines(baseline(moved.dir, "compare", moved.record)), [`CHANGED ${checks}`, "  changed module inner", "    --- recorded", "    +++ now", "    @@ -1,2 +1,4 @@", "    +{", "     #[kani::proof]", "     fn a() {}", "    +}", "  not compiled harness inner::a", "SUMMARY 0 unchanged, 1 changed"]);
-});
-
-test("a mod declaration inside cfg_if! is not a route the record reads, so Kani's list decides", () => {
-  const cfgIf = "cfg_if::cfg_if! {\n    if #[cfg(kani)] {\n        mod proofs;\n    }\n}\n";
-  const recorded = (lib, compiled) => {
-    const dir = realpathSync(fixture());
-    const files = { "Cargo.toml": '[package]\nname = "p"\nversion = "0.1.0"\n', "src/lib.rs": lib, "src/proofs.rs": "#[kani::proof]\nfn a() {}\n" };
-    for (const [name, text] of Object.entries(files)) {
-      mkdirSync(join(dir, name, ".."), { recursive: true });
-      writeFileSync(join(dir, name), text);
-    }
-    compiles(dir, "src/proofs.rs", compiled);
-    const proofs = join(dir, "src/proofs.rs");
-    return { proofs, result: baseline(dir, "record", join(dir, "record.json"), proofs) };
-  };
-
-  const alone = recorded(cfgIf, ["proofs::a"]);
-  assert.equal(alone.result.status, 1);
-  assert.equal(alone.result.stdout, `FAIL baseline: ${alone.proofs}: no module declaration that the record can read leads to this file from a crate root; declare it with \`mod <name>;\` or \`#[path = "..."]\` outside macros and function bodies, in a file that a crate root reaches\n`);
-
-  const beside = recorded(`#[path = "proofs.rs"] mod readable;\n${cfgIf}`, ["readable::a", "proofs::a"]);
-  assert.equal(beside.result.status, 1);
-  assert.equal(beside.result.stdout, `FAIL baseline: ${beside.proofs}: Kani compiles proofs::a from this file, but no route that the record reads gives that name; declare the module with \`mod <name>;\` or \`#[path = "..."]\` outside macros and function bodies\n`);
-});
-
-test("each route in the crate that the record cannot read is noted in the harness's value and printed at record", () => {
-  const queue = "#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn check_push() {}\n}\n";
-  const declare = 'macro_rules! declare { ($($t:tt)*) => { $($t)* } }\ndeclare! { #[cfg(feature = "slow")] mod queue; }\nfn main() {}\n';
-  const dir = crate({ "src/lib.rs": "pub mod queue;\n", "src/main.rs": declare, "src/queue.rs": queue });
-  const [record, proofs] = ["record.json", "src/queue.rs"].map((name) => join(dir, name));
-  const recorded = baseline(dir, "record", record, proofs);
-  assert.deepEqual(lines(recorded).slice(1), [`  route not read: ${join(dir, "src/main.rs")}:2: mod queue is inside a macro or block`]);
-  assert.equal(JSON.parse(readFileSync(record, "utf8")).models[proofs].surface["harness proofs::check_push"], "unread(main.rs: mod queue in a macro or block)");
-  // The note names the route, not its guards, so only adding or removing such a route is changed.
-  edit(join(dir, "src/main.rs"), 'feature = "slow"', 'feature = "fast"');
-  assertUnchanged(compared({ dir, record, rust: proofs }), "rust");
-  writeFileSync(join(dir, "src/main.rs"), "fn main() {}\n");
-  assert.deepEqual(lines(baseline(dir, "compare", record)), [`CHANGED ${proofs}`, "  changed harness proofs::check_push", "    old: unread(main.rs: mod queue in a macro or block)", "    new: ", "SUMMARY 0 unchanged, 1 changed"]);
-
-  // An unreadable #[path] or include!, and a file that does not parse, may each lead to the harness file too.
-  const lib = 'mod other;\nmod proofs;\n#[path = "a\\x2e.rs"] mod p;\ninclude!(concat!(env!("OUT_DIR"), "/gen.rs"));\n';
-  const unread = crate({ "lib.rs": lib, "other.rs": "fn open() {\n", "proofs.rs": harness });
-  const [unreadRecord, unreadProofs] = ["record.json", "proofs.rs"].map((name) => join(unread, name));
-  const notes = lines(baseline(unread, "record", unreadRecord, unreadProofs)).slice(1);
-  assert.equal(notes.length, 3, notes.join("\n"));
-  assert.ok(notes.every((line) => line.startsWith(`  route not read: ${unread}/`)), notes.join("\n"));
-  assert.equal(JSON.parse(readFileSync(unreadRecord, "utf8")).models[unreadProofs].surface["harness a"],
-    'unread(lib.rs: include!(concat!(env!("OUT_DIR"), "/gen.rs")); lib.rs: mod p under a path it cannot read; other.rs: a file it cannot parse)');
-
-  // A mod that a macro builds, one in a function body, and an include! in a macro are noted too, each one apart.
-  const noted = (files, target, item) => {
-    const at = crate(files);
-    const result = baseline(at, "record", join(at, "record.json"), join(at, target));
-    assert.equal(result.status, 0, result.stdout);
-    return { at, value: JSON.parse(readFileSync(join(at, "record.json"), "utf8")).models[join(at, target)].surface[item] };
-  };
-  const built = 'macro_rules! declare { ($n:ident) => { #[cfg(feature = "slow")] mod $n; } }\ndeclare!(queue);\nfn main() {}\n';
-  assert.equal(noted({ "src/lib.rs": "pub mod queue;\n", "src/main.rs": built, "src/queue.rs": queue }, "src/queue.rs", "harness proofs::check_push").value, "unread(main.rs: mod $n in a macro or block)");
-  const inBody = 'fn main() {\n    #[cfg(feature = "slow")]\n    #[path = "queue.rs"]\n    mod queue;\n}\n';
-  assert.equal(noted({ "src/lib.rs": "pub mod queue;\n", "src/main.rs": inBody, "src/queue.rs": queue }, "src/queue.rs", "harness proofs::check_push").value, "unread(main.rs: mod queue in a macro or block)");
-  const included = 'mod proofs;\ncfg_if::cfg_if! { if #[cfg(kani)] { include!("extra.rs"); } }\n';
-  assert.equal(noted({ "lib.rs": included, "proofs.rs": harness }, "proofs.rs", "harness a").value, 'unread(lib.rs: include!("extra.rs") in a macro or block)');
-  // An impl or trait block holds no module items, so an include! in it is no route that the record follows.
-  const methods = 'mod proofs;\nstruct S;\nimpl S { include!("extra.rs"); }\n';
-  assert.equal(noted({ "lib.rs": methods, "proofs.rs": harness, "extra.rs": "" }, "proofs.rs", "harness a").value, 'unread(lib.rs: include!("extra.rs") in a macro or block)');
-  const twice = 'mod proofs;\ncfg_if::cfg_if! { if #[cfg(unix)] { #[path = "unix.rs"] mod imp; } else { #[path = "windows.rs"] mod imp; } }\n';
-  const both = noted({ "lib.rs": twice, "proofs.rs": harness }, "proofs.rs", "harness a");
-  assert.equal(both.value, "unread(lib.rs: mod imp in a macro or block; lib.rs: mod imp in a macro or block)");
-  edit(join(both.at, "lib.rs"), ' else { #[path = "windows.rs"] mod imp; }', "");
-  assertChanged(compared({ dir: both.at, record: join(both.at, "record.json"), rust: join(both.at, "proofs.rs") }), "rust", "    new: unread(lib.rs: mod imp in a macro or block)");
-});
-
-test("an unreadable #[path] is reported on the line where its item starts", () => {
-  for (const [lib, line] of [
-    ['mod proofs;\nfn f() {}\n#[path = "a\\x2e.rs"] mod p;\n', 3],
-    ['mod proofs;\n\n/// The module.\n#[path = "a\\x2e.rs"]\nmod p;\n', 4],
-    ['﻿#![allow(dead_code)]\n#[path = "a\\x2e.rs"]\nmod p;\nmod proofs;\n', 2],
-    ['mod proofs;\nmod outer {\n    #![allow(dead_code)]\n    #[path = "a\\x2e.rs"]\n    mod p;\n}\n', 4],
-  ]) {
-    const dir = crate({ "lib.rs": lib, "proofs.rs": harness });
-    const recorded = baseline(dir, "record", join(dir, "record.json"), join(dir, "proofs.rs"));
-    assert.equal(recorded.status, 0, recorded.stdout);
-    assert.deepEqual(lines(recorded).slice(1), [`  route not read: ${join(dir, "lib.rs")}:${line}: cannot read the path in 'path = "a\\x2e.rs"'; write it as a string without escapes`]);
-  }
+  // move renames each copy of a harness that Kani compiles twice.
+  const copies = compiledCrate(["readable::a", "proofs::a"]);
+  assert.equal(baseline(copies.dir, "record", copies.record, copies.proofs).status, 0);
+  const copied = join(copies.dir, "src/checks.rs");
+  writeFileSync(copied, "mod inner {\n    #[kani::proof]\n    fn a() {}\n}\n");
+  assert.equal(baseline(copies.dir, "move", copies.record, copies.proofs, copied, "--module", "crate", "inner").status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(copies.record, "utf8")).models[copied].compiled, ["harness inner::a", "harness inner::a"]);
+  compiles(copies.dir, "src/checks.rs", ["readable::inner::a"]);
+  assert.ok(lines(baseline(copies.dir, "compare", copies.record)).includes("  not compiled harness inner::a"));
 });
 
 test("the route reader follows out-of-line mod declarations from the crate roots and reads the cfg guards on each", () => {

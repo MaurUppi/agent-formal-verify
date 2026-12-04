@@ -17,17 +17,15 @@ change, and so is an added item whose kind narrows what is checked.
   .rs          Kani. Each qualified harness name with its #[kani::should_panic] and
                #[kani::unwind(...)] attributes and the #[cfg(...)] attributes other
                than cfg(kani), and the #[cfg_attr(..., cfg(...))] ones, on it, its enclosing
-               items, the file and each out-of-line mod declaration that leads to the file from a crate root, through
-               #[path], with each route in the file's crates that the record cannot read, such as a mod
-               declaration inside a macro. Also the text of each module that holds a harness, from its attributes
+               items and the file. Also the text of each module that holds a harness, from its attributes
                to the end of its block, or of the whole file for a harness at its root, without the modules inside
-               it that hold one, compared without comments and the whitespace that a reformat can change. A change prints a diff of its lines. An added harness
-               is left out of its module's text, and is reported only if its name occurs in recorded code. Also
-               each kani::assume, kani::any_where, kani::cover! and #[kani::stub] outside those modules; added
-               covers there are allowed, added assumes and stubs are changes.
-               In a Cargo package, also the recorded harnesses that Kani compiles from the file; Kani must give
-               each harness it compiles there a module path that a route the record reads gives, and a harness
-               that no longer compiles is a change.
+               it that hold one, compared without comments and the whitespace that a reformat can change. A change
+               prints a diff of its lines. An added harness is left out of its module's text, and is reported only
+               if its name occurs in recorded code. Also each kani::assume, kani::any_where, kani::cover! and
+               #[kani::stub] outside those modules; added covers there are allowed, added assumes and stubs are
+               changes. In a Cargo package, also each copy of a harness that Kani compiles from the file, which
+               Kani names by file and line; each must be a harness the record reads, and a copy that no longer
+               compiles is a change.
 
 Usage:
   baseline.py record <record-file> <model-file>...   record these files, keep the other entries
@@ -56,13 +54,7 @@ sys.dont_write_bytecode = True
 
 import runner
 import tlc
-from kani_reader import (
-    KANI_FORM,
-    KANI_KEY,
-    RouteReader,
-    compiled_problems,
-    kani_surface,
-)
+from kani_reader import KANI_FORM, KANI_KEY, compiled_problems, kani_surface
 from lean_records import read_record as read_lean_record
 from rust_source import normalized, rust_masks
 from surface import STRING, Surface, collapse
@@ -388,31 +380,27 @@ class KaniKind:
 
     name, suffix, renames = "kani", ".rs", True
 
-    def __init__(self):
-        self.reader = RouteReader()
-
     def entry(self, path):
-        surface = kani_surface(path, self.reader)
+        surface = kani_surface(path)
         entry = model_entry(self.name, surface)
-        notes = [f"  route not read: {route.message}" for route in self.reader.unread(path)]
         # A harness that no longer compiles is recorded from its text alone; compare asks Kani again.
         try:
-            problems, names = compiled_problems(path, surface, self.reader)
+            problems, names = compiled_problems(path, surface)
         except ValueError as error:
-            return entry, "\n".join([*notes, f"  not checked against Kani: {error}"])
+            return entry, f"  not checked against Kani: {error}"
         if problems:
             raise ValueError(f"{path}: " + "; ".join(problem.strip().removeprefix("FAIL ") for problem in problems))
         if names is not None:
             entry["compiled"] = names
-        return entry, "\n".join(notes) or None
+        return entry, None
 
     def changes(self, entry, path):
         recorded = entry["surface"]
-        surface = kani_surface(path, self.reader)
+        surface = kani_surface(path)
         # An added harness changes what the others check only through its name, so its module is compared without it.
         added = [name.removeprefix("harness ") for name in surface if name.startswith("harness ") and name not in recorded]
         if added:
-            surface = kani_surface(path, self.reader, omit=set(added))
+            surface = kani_surface(path, omit=set(added))
         lines = differences(*({name: value for name, value in part.items() if not name.startswith("module ")} for part in (recorded, surface)),
                             ("assume", "stub"))
         lines += module_differences(recorded, surface)
@@ -424,7 +412,7 @@ class KaniKind:
         unchecked = ("  not checked against Kani at record, so compare cannot tell a harness that "
                      "stopped compiling from one that never compiled")
         try:
-            problems, names = compiled_problems(path, surface, self.reader, entry.get("compiled"))
+            problems, names = compiled_problems(path, surface, entry.get("compiled"))
         except ValueError as error:
             if "compiled" in entry:
                 return [*lines, f"  FAIL {error}"], []
@@ -433,8 +421,7 @@ class KaniKind:
             return lines + problems, []
         # Name each recorded harness that Kani does not compile now; a harness behind a feature that is not a
         # default never compiles, so this cannot count as a change.
-        recorded_harnesses = {"harness " + re.sub(r"\[\d+\]$", "", KANI_KEY.fullmatch(item)[2])
-                              for item in recorded if item.startswith("harness ") and item in surface}
+        recorded_harnesses = {item for item in recorded if item.startswith("harness ") and item in surface}
         missing = sorted(recorded_harnesses - set(names) - set(entry.get("compiled", ())))
         return lines + problems, [unchecked, *(f"  not compiled now {item}" for item in missing)]
 
@@ -447,7 +434,9 @@ class KaniKind:
         surface, compiled = entry["surface"], entry.get("compiled")
         if module:
             surface = renamed(surface, *module)
-            compiled = compiled and list(renamed(dict.fromkeys(compiled), *module))
+            # Rename each copy of a harness that Kani compiles more than once.
+            names = {old: new for new, old in renamed({name: name for name in compiled or ()}, *module).items()}
+            compiled = compiled and [names[name] for name in compiled]
         if existing is not None:
             merged, overlap = Surface(existing["surface"]), []
             for name, value in surface.items():

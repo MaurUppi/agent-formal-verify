@@ -1,11 +1,12 @@
 # Copyright (c) 2026 Michael Denyer
 # SPDX-License-Identifier: GPL-3.0-only
-"""Read a Kani harness file's surface, the routes that lead to it from its crate roots, and what Kani compiles from it."""
+"""Read a Kani harness file's surface and match its harnesses to those that Kani compiles from it."""
 import functools
 import os
 import re
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
@@ -505,7 +506,7 @@ def unread_label(path, unread):
     return f"unread({'; '.join(found)})" if found else ""
 
 
-def kani_surface(path, reader, omit=()):
+def kani_surface(path, omit=()):
     """Return the surface of a Kani harness file: each harness, the text of each module that holds one, and each Kani
     form outside those modules.
 
@@ -519,8 +520,6 @@ def kani_surface(path, reader, omit=()):
     if renaming := RENAMING_IMPORT.search(mask):
         raise ValueError(f"{path}: '{collapse(renaming[0])}' brings a Kani assumption, cover, stub, harness or harness attribute in under another name; write each as kani::<name> so the record can read it")
     functions, modules, opaque, *_ = rust_functions(source)
-    declared = route_label(path, reader.routes(path))
-    unread = unread_label(path, reader.unread(path))
 
     def harness_at(position):
         if not any(start <= position < end for start, end in opaque):
@@ -547,7 +546,7 @@ def kani_surface(path, reader, omit=()):
         harnesses.append(harness)
         enclosing = sorted((item for item in functions + modules if item.start <= harness.start and harness.end <= item.end), key=lambda item: item.start)
         guards = cfg_guards(source, [(0, 0, -1)] + [(item.start, item.keyword, item.body) for item in enclosing])
-        value = " ".join(filter(None, (declared, guards, *sorted(attributes.get(harness, ())), unread)))
+        value = " ".join(filter(None, (guards, *sorted(attributes.get(harness, ())))))
         spans.append((match.start(), f"harness {harness.name}", value))
     # Everything in a module that holds a harness can change what the harness checks: a helper, a `use`, a `const` or a
     # macro call can shadow a name that a glob import brings in.
@@ -648,27 +647,43 @@ def route_owner(name, modules, owners):
     return None
 
 
-def compiled_problems(path, surface, reader, recorded=None):
-    """Return the lines on which the harnesses that Kani compiles from path disagree with surface and recorded, and
-    surface's harnesses that it compiles, as `harness <owner>` items, or None for them when no Cargo package holds
-    path.
+def compiled_problems(path, surface, recorded=None):
+    """Return the lines on which the harnesses that Kani compiles from path disagree with surface and recorded, and an
+    item `harness <owner>` for each copy of surface's harnesses that it compiles, sorted, or None for them when no
+    Cargo package holds path.
 
-    Each harness that Kani compiles from path must be one of surface's harnesses under the module path of a route
-    that the record reads. A harness in recorded that Kani compiles on no route is a harness that was switched off.
+    Kani names the file and line of each harness that it compiles. The line must fall in the header of one of surface's
+    harnesses, from its attributes to its body, whose qualified name ends Kani's name. Kani compiles a file that two
+    module declarations or two targets load once for each, so a harness can have several copies. A copy in recorded
+    that Kani no longer compiles was switched off.
 
     Raises:
         ValueError: Kani is not installed, or cannot compile the package.
     """
     package = next((folder for folder in path.parents if (folder / "Cargo.toml").is_file()), None)
     if package is None:
-        return [f"  not compiled {item}" for item in recorded or ()], None
-    names = {harness.name for harness in compiled_in(package) if harness.source == path}
-    modules = {route.module for route in reader.routes(path)}
-    owners = {re.sub(r"\[\d+\]$", "", KANI_KEY.fullmatch(item)[2]) for item in surface if item.startswith("harness ")}
-    found = {name: route_owner(name, modules, {item_path(owner): owner for owner in owners}) for name in names}
-    lines = [f"  FAIL Kani compiles {name} from this file, but no route that the record reads gives that name; declare "
-             "the module with `mod <name>;` or `#[path = \"...\"]` outside macros and function bodies"
-             for name, owner in sorted(found.items()) if owner is None]
-    compiled = sorted({f"harness {owner}" for owner in found.values() if owner is not None})
-    lines += [f"  not compiled {item}" for item in sorted(set(recorded or ()) - set(compiled))]
-    return lines, compiled
+        return [f"  not compiled {item}" for item in sorted(recorded or ())], None
+    source = rust_masks(path.read_text(encoding="utf-8"))
+    mask = source.without_comments_or_strings
+    owners = {KANI_KEY.fullmatch(item)[2] for item in surface if item.startswith("harness ")}
+
+    def line(position):
+        return mask.count("\n", 0, position) + 1
+
+    # Each harness's owner, the item path that Kani's name must end with, and the lines of its header.
+    headers = [(function.name, "::" + item_path(re.sub(r"\[\d+\]$", "", function.name)),
+                line(re.compile(r"[\s\ufeff]*").match(mask, function.start).end()), line(function.body))
+               for function in rust_functions(source)[0] if function.name in owners]
+    lines, compiled = [], []
+    for harness in compiled_in(package):
+        if harness.source != path:
+            continue
+        name = "::" + item_path(harness.name)
+        found = [owner for owner, ending, first, last in headers if first <= harness.line <= last and name.endswith(ending)]
+        if len(found) == 1:
+            compiled.append(f"harness {found[0]}")
+        else:
+            lines.append(f"  FAIL Kani compiles {harness.name} from line {harness.line} of this file, where the record reads "
+                         "no harness of that name; put #[kani::proof] on a free function outside macro definitions")
+    lines += [f"  not compiled {item}" for item in sorted((Counter(recorded or ()) - Counter(compiled)).elements())]
+    return lines, sorted(compiled)

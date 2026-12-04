@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import re
 import sys
 
 args = sys.argv[1:]
@@ -35,9 +36,21 @@ if "--only-codegen" in args:
         (pathlib.Path(kani_home) / f"kani-{config['version']}/bin/kani-driver").unlink()
     target.mkdir(parents=True, exist_ok=True)
     harnesses = config["harnesses"]
+
+    def start_line(name, source):
+        # Kani names the line where the harness's item starts; the fixture takes the line of `fn <name>`.
+        if name in config.get("harnessLines", {}):
+            return config["harnessLines"][name]
+        path = crate / source
+        leaf = name.rsplit("::", 1)[-1]
+        lines = path.read_text().splitlines() if path.is_file() else []
+        return next((number for number, line in enumerate(lines, 1) if re.search(rf"\bfn\s+{re.escape(leaf)}\b", line)), 1)
+
     metadata = config.get("metadata", {"proof_harnesses": [
-        {"pretty_name": name, "original_file": config.get("harnessSources", {}).get(name, "src/lib.rs"),
-         "attributes": {"kind": "Proof", "unwind_value": bound}} for name, bound in harnesses.items()]})
+        {"pretty_name": name, "original_file": (source := config.get("harnessSources", {}).get(name, "src/lib.rs")),
+         "original_start_line": start_line(name, source), "attributes": {"kind": "Proof", "unwind_value": bound}}
+        # A file that two module declarations or two targets load compiles each harness once for each.
+        for name, bound in harnesses.items() for _ in range(config.get("harnessCopies", {}).get(name, 1))]})
     (target / "crate.kani-metadata.json").write_text(json.dumps(metadata))
 else:
     playback = "--concrete-playback" in args

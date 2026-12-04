@@ -56,6 +56,8 @@ class Harness:
 class Compiled:
     name: str
     source: Path
+    # The line where the harness's item starts after its attributes, at `fn` or its visibility.
+    line: int
     attributes: dict
 
 
@@ -263,10 +265,12 @@ def compiled(crate, work, kani, *, cwd=None):
     try:
         for metadata in (work / "target").rglob("*.kani-metadata.json"):
             for harness in read_json(metadata)["proof_harnesses"]:
-                name, source, attributes = harness["pretty_name"], harness["original_file"], harness["attributes"]
-                if not isinstance(name, str) or not name or not isinstance(source, str) or not source or not isinstance(attributes, dict) or "kind" not in attributes:
-                    raise CheckError("malformed Kani harness name, source or attributes")
-                found.append(Compiled(name, (workspace / source).resolve(), attributes))
+                name, source, line, attributes = (harness["pretty_name"], harness["original_file"], harness["original_start_line"],
+                                                  harness["attributes"])
+                if (not isinstance(name, str) or not name or not isinstance(source, str) or not source or type(line) is not int or line < 1
+                        or not isinstance(attributes, dict) or "kind" not in attributes):
+                    raise CheckError("malformed Kani harness name, source, line or attributes")
+                found.append(Compiled(name, (workspace / source).resolve(), line, attributes))
     except (KeyError, TypeError, AttributeError) as error:
         raise CheckError(f"malformed Kani discovery record: {error!r}") from error
     return found

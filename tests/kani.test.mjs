@@ -202,6 +202,14 @@ for (const script of ["kani-check.sh", "mutate.py"]) {
     includes(result.stdout, "FAIL malformed Kani discovery record");
     excludes(result.stderr, "Traceback");
   });
+
+  test(`Kani ${script} reports a harness without a valid start line as malformed`, () => {
+    const harness = { pretty_name: "check", original_file: "src/lib.rs", original_start_line: 0, attributes: { kind: "Proof", unwind_value: 3 } };
+    const { dir, name } = kaniFixture("success", { metadata: { proof_harnesses: [harness] } });
+    const result = runKani(dir, script, [script === "mutate.py" ? rustMutation(dir, name) : dir]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    includes(result.stdout, "FAIL malformed Kani harness name, source, line or attributes");
+  });
 }
 
 for (const script of ["kani-check.sh", "mutate.py"]) {
@@ -586,7 +594,7 @@ test("Kani requires an explicit unwind bound", () => {
 
 function withShouldPanicHarness(fixture) {
   const harness = (name, file, shouldPanic) =>
-    ({ pretty_name: name, original_file: file, attributes: { kind: "Proof", should_panic: shouldPanic, unwind_value: 3 } });
+    ({ pretty_name: name, original_file: file, original_start_line: 1, attributes: { kind: "Proof", should_panic: shouldPanic, unwind_value: 3 } });
   writeJson(join(fixture.dir, "driver.json"), { version: KANI, harnesses: {}, metadata: { proof_harnesses: [
     harness(fixture.name, "src/lib.rs", false), harness("proofs::panics", "src/other.rs", true),
   ] } });
@@ -870,8 +878,8 @@ test("Kani metadata discovery preserves the standard-harness filter", () => {
   writeJson(join(dir, "driver.json"), {
     version: KANI, harnesses: { [name]: 3 },
     metadata: { proof_harnesses: [
-      { pretty_name: name, original_file: "src/lib.rs", attributes: { kind: "Proof", unwind_value: 3 } },
-      { pretty_name: "contract", original_file: "src/lib.rs", attributes: { kind: { ProofForContract: { target_fn: "target" } } } },
+      { pretty_name: name, original_file: "src/lib.rs", original_start_line: 1, attributes: { kind: "Proof", unwind_value: 3 } },
+      { pretty_name: "contract", original_file: "src/lib.rs", original_start_line: 1, attributes: { kind: { ProofForContract: { target_fn: "target" } } } },
     ] },
   });
   const result = runKani(dir, "kani-check.sh", [dir]);
