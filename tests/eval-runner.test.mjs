@@ -36,7 +36,7 @@ function fakeRoot() {
     const caseDir = join(dir, "repo/evals", name);
     mkdirSync(caseDir, { recursive: true });
     writeFileSync(join(caseDir, "case.yaml"), fakeCase(name === "slow" ? "HANG please" : "Do the work.", name === "slow" ? 1 : 60));
-    writeFileSync(join(caseDir, "scaffold.sh"), "#!/bin/bash\nset -euo pipefail\necho alpha > notes.txt\npwd > scaffold-cwd.txt\necho \"$HOME\" > scaffold-home.txt\n");
+    writeFileSync(join(caseDir, "scaffold.sh"), "#!/bin/bash\nset -euo pipefail\necho alpha > notes.txt\npwd > scaffold-cwd.txt\necho \"$HOME\" > scaffold-home.txt\ncompgen -e | sort > scaffold-env-names.txt\n");
     writeFileSync(join(caseDir, "checks.json"), JSON.stringify([
       { name: "loaded-setup", kind: "skill", skill: "setup" },
       { name: "said-it", kind: "reply", pattern: "^The setup skill prepares" },
@@ -55,6 +55,7 @@ function fakeRoot() {
     const body = `cat > /dev/null
 printf '%s\\n' "$@" > argv.txt
 env | grep -E '^(HOME|XDG_|OPENCODE_)' | sort > env.txt
+compgen -e | sort > env-names.txt
 case "$*" in *HANG*) sleep 30;; esac
 echo beta > notes.txt
 cat ${join(harnessFixtures, canned)}
@@ -66,9 +67,9 @@ cat ${join(harnessFixtures, canned)}
   return dir;
 }
 
-function runner(dir, args) {
+function runner(dir, args, extra = {}) {
   return python([join(lib, "run.py"), "--root", join(dir, "repo"), "--real-home", join(dir, "real"), "--out", join(dir, "out"), ...args], {
-    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` }, timeout: 60000,
+    env: { ...process.env, ...extra, PATH: `${join(dir, "bin")}:${process.env.PATH}` }, timeout: 60000,
   });
 }
 const runDir = (done) => done.stdout.match(/^RUN (.+)$/m)[1];
@@ -116,6 +117,24 @@ test("run.py runs a case on Pi with the real agent dir and the two skills", () =
   assert.deepEqual(argv.slice(0, -1), ["-p", "--mode", "json", "--model", "prov/m", "--agent-dir", join(dir, "real/.pi/agent"), "--no-session",
     "--no-context-files", "--no-skills", "--no-extensions", "--no-prompt-templates", "--no-themes", "--no-mcp",
     "--skill", join(plugin, "skills/formal-verify"), "--skill", join(plugin, "skills/setup"), "Do the work.\nSecond line."].flatMap((a) => a.split("\n")));
+});
+
+// The agent runs with its tools approved and no sandbox, so a token exported in the caller's shell must not reach it.
+const passedNames = new Set(["HOME", "PATH", "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "NODE_USE_SYSTEM_CA",
+  "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+  "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_CONFIG_CONTENT", "PWD", "SHLVL", "OLDPWD"]);
+
+test("run.py gives the scaffold and the agent none of the caller's other variables", () => {
+  for (const harness of ["opencode", "pi"]) {
+    const dir = fakeRoot();
+    const done = runner(dir, ["--harness", harness, "--model", "prov/m", "--case", "fake"], { AFV_CALLER_ONLY: "must-not-pass" });
+    assert.equal(done.status, 0, done.stderr);
+    for (const file of ["scaffold-env-names.txt", "env-names.txt"]) {
+      const names = readFileSync(join(runDir(done), "home/cwd", file), "utf8").split("\n").filter(Boolean);
+      assert.ok(names.includes("HOME") && names.includes("PATH"), `${harness} ${file}`);
+      assert.deepEqual(names.filter((name) => !passedNames.has(name)), [], `${harness} ${file}`);
+    }
+  }
 });
 
 test("run.py kills an agent that outlives the case's timeout, still grades, and exits 1", () => {

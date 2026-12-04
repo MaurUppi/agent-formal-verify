@@ -106,6 +106,7 @@ Patterns are Python `re` patterns run with no flags, so `^` anchors at the start
 
 Known differences from the Claude run:
 
+- `claude plugin eval` runs the agent in a sandbox, and `run.py` runs it with none. The agent's tools are approved (`--auto` on OpenCode, and Pi does not ask), and the agent runs as you, with your files in reach. Run it only on this repository's cases. The scaffold and the agent get `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `TERM`, `NODE_USE_SYSTEM_CA`, `PI_OFFLINE`, `PI_SKIP_VERSION_CHECK` and `PI_TELEMETRY` from your shell and nothing else, so a token you exported does not reach them. Each harness signs in with the credentials it stores, and the skills' `TLC_`, `KANI_` and `JAVA` settings take their defaults.
 - The case prompts name Claude's tools, `Edit`, `Write` and `Bash`. OpenCode and Pi have their own tool names, and the agent maps them, so the same prompt is a slightly different instruction on each.
 - The `judge` checks run the command you give with the prompt on stdin and read `PASS` or `FAIL` as the first word of its output. This is not the model grading of `claude plugin eval`. With no judge, those checks are `SKIP`. A judge that fails to run or gives neither word is `SKIP` with the reason, not `FAIL`.
 - The old `cited-the-source-line` grader names no target, and its default scope in `claude plugin eval` is unverified. The new `reply` check reads the assistant's text only.

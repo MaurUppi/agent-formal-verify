@@ -101,9 +101,27 @@ def copy_package(root, plugin):
 
 
 def agent_env(home):
-    env = os.environ.copy()
+    """Return the scaffold's and the agent's environment: HOME, PATH and a few settings, never the caller's tokens.
+
+    The agent runs with its tools approved and no sandbox. NODE_USE_SYSTEM_CA and the PI_ settings keep the
+    caller's certificate trust and opt-outs for the harnesses. The skills' own TLC_, KANI_ and JAVA settings stay
+    out, so every run uses their defaults.
+    """
+    passed = {
+        "TMPDIR": os.environ.get("TMPDIR"),
+        "USER": os.environ.get("USER"),
+        "LOGNAME": os.environ.get("LOGNAME"),
+        "SHELL": os.environ.get("SHELL"),
+        "LANG": os.environ.get("LANG"),
+        "TERM": os.environ.get("TERM"),
+        "NODE_USE_SYSTEM_CA": os.environ.get("NODE_USE_SYSTEM_CA"),
+        "PI_OFFLINE": os.environ.get("PI_OFFLINE"),
+        "PI_SKIP_VERSION_CHECK": os.environ.get("PI_SKIP_VERSION_CHECK"),
+        "PI_TELEMETRY": os.environ.get("PI_TELEMETRY"),
+    }
+    env = {name: value for name, value in passed.items() if value is not None}
     env["HOME"] = str(home)
-    env["PATH"] = f"{home / '.local/bin'}{os.pathsep}{env.get('PATH', '')}"
+    env["PATH"] = f"{home / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}"
     return env
 
 
