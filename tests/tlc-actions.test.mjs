@@ -238,19 +238,23 @@ function quantified(failLabels, { neitherExpands = false } = {}) {
   return everystate(dir, explore);
 }
 
-test("a quantifier that one run leaves empty and another expands is judged by its expansion", () => {
+test("a quantifier that one run leaves empty and another expands is judged by its expansion, and the empty one noted", () => {
+  const note = "NOTE One actions: not decided for Next (line 7), which only some runs list, "
+    + "as everystate lists a quantifier over an empty set the same way; use TLC_ENGINE=tlc\n";
   const fired = quantified(["Fail(0)"]);
   assert.equal(fired.status, 0, fired.stdout + fired.stderr);
-  includes(fired.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+  includes(fired.stdout, note);
 
   const dead = quantified([]);
   assert.equal(dead.status, 1, dead.stdout + dead.stderr);
   includes(dead.stdout, "FAIL One action Fail: never fired in any run (line 6)\n");
-  excludes(dead.stdout, "action Next");
+  includes(dead.stdout, note);
 });
 
 // A set empty for only some values of an outer quantifier leaves such a step in every run, which TLC does not list.
-const standInHint = "; everystate lists a quantifier over an empty set as a step too, so check with TLC_ENGINE=tlc\n";
+// The same FAIL line follows a step that is really dead, so the hint says when to doubt it.
+const standInHint = "; everystate also lists a quantifier over an empty set as a step, "
+  + "so check with TLC_ENGINE=tlc if this set can be empty\n";
 
 test("a quantifier that every run leaves empty never fired, and the line says to check with TLC", () => {
   const result = quantified([], { neitherExpands: true });
@@ -280,35 +284,63 @@ function nested({ labels = [], lines = twoRuns, inline = [], body = sized } = {}
 const undecided = (steps) => `NOTE One actions: not decided for ${steps}, which only some runs list, `
   + "as everystate lists a quantifier over an empty set the same way; use TLC_ENGINE=tlc\n";
 
-test("a step at a quantifier that only some runs list is noted when no run shows which it is", () => {
+test("a step at a quantifier that only some runs list is noted unless it fires", () => {
   const dead = nested();
   assert.equal(dead.status, 0, dead.stdout + dead.stderr);
   includes(dead.stdout, undecided("Corrupt (line 6), Next (line 7)"));
   excludes(dead.stdout, "PASS One actions");
 
-  // Once Corrupt fires it is real, so the step at line 7 stood for the empty set.
+  // Corrupt fires, and nothing says whether the step at line 7 stood for the empty set.
   const live = nested({ labels: ["Corrupt(1)"] });
-  includes(live.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+  includes(live.stdout, undecided("Next (line 7)"));
 
   const exempt = nested({ lines: [...twoRuns, "unfired Corrupt"] });
   includes(exempt.stdout, undecided("Next (line 7)"));
 });
+
+const sharedName = (steps) => `NOTE One actions: not decided for each step named ${steps}, as everystate reports only the name; `
+  + "use TLC_ENGINE=tlc or give each step its own operator\n";
 
 test("a step that shares its name with one that fired does not count as having fired", () => {
   // An inline step named Next fires, which says nothing about the step at line 7 that shares the name.
   const result = nested({ inline: [["Next", 5]] });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   includes(result.stdout, undecided("Corrupt (line 6)"));
+  includes(result.stdout, sharedName("Next (lines 5, 7)"));
   excludes(result.stdout, "PASS One actions");
 });
 
-test("a step shown to stand for an empty set does not share its name with the step that fills it", () => {
+test("an empty quantifier shares its name with the body that fills it, so both are noted", () => {
   // The body written under the quantifier is listed under the name of what everystate lists for the empty set.
   const dir = model(twoRuns, nestedModule);
   const explore = ['if grep -q "N = 1" "$cfg"; then', explored([["Step", 5], ["Next", 7]], ["Step"]), "else",
     explored([["Step", 5], ["Next", 5]], ["Step", "Next"]), "fi"].join("\n");
   const result = everystate(dir, explore);
-  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, sharedName("Next (lines 5, 7)"));
+  excludes(result.stdout, "PASS One actions");
+});
+
+test("exempting what an empty quantifier leaves does not pass the dead step under it", () => {
+  // What the quantifier of line 7 leaves is in every run, and only the bigger run lists the step under it.
+  const dir = model([...twoRuns, "unfired Next"], nestedModule);
+  const explore = ['if grep -q "N = 1" "$cfg"; then', explored([["Step", 5], ["Next", 7]], ["Step"]), "else",
+    explored([["Step", 5], ["Next", 7], ["Corrupt", 6]], ["Step"]), "fi"].join("\n");
+  const result = everystate(dir, explore);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, undecided("Corrupt (line 6)"));
+  excludes(result.stdout, "PASS One actions");
+});
+
+test("a dead step is noted although a live inline step shares its name with an empty quantifier", () => {
+  // Lines 5 and 6 hold a live inline step and a dead one, both under the quantifier of line 7.
+  const dir = model(twoRuns, "\n\n\n\n\\E k \\in a : Live(k)\n\\E m \\in msgs : Drop(m)\n\\E f \\in F : Corrupt(f)");
+  const explore = ['if grep -q "N = 1" "$cfg"; then', explored([["Next", 7]], ["Next"]), "else",
+    explored([["Next", 7], ["Next", 5], ["Corrupt", 6]], ["Next"]), "fi"].join("\n");
+  const result = everystate(dir, explore);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, undecided("Corrupt (line 6)"));
+  excludes(result.stdout, "PASS One actions");
 });
 
 test("a step that only a run over everystate's state limit lists is noted", () => {
@@ -330,7 +362,7 @@ test("a run that lists no step still unseen is not explored again", () => {
     "fi",
   ].join("\n");
   const result = everystate(dir, explore);
-  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+  includes(result.stdout, undecided("Next (line 7)"));
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "list 1\nlist 2\nlist 3\n1\n2\n");
 });
 
@@ -344,12 +376,29 @@ test("a step that everystate places in its listing wrapper is one step of the sp
   const dir = model(twoRuns, nestedModule);
   const explore = ['if grep -q "N = 1" "$cfg"; then', written([]), "else", explored([["Corrupt", 5]], ["Corrupt(1)"]), "fi"].join("\n");
   const result = everystate(dir, explore);
-  includes(result.stdout, "PASS One actions: every action everystate lists fired in some run\n");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  includes(result.stdout, undecided("Action (line 7)"));
 
   // A spec may only extend the module that defines Spec, and its steps written in Spec stand there.
   const extending = model(oneRun, "EXTENDS Lib");
   writeFileSync(join(extending, "Lib.tla"), `Spec == TRUE\n\n\n\n\n\n\\E f \\in F : Corrupt(f)\n`);
   includes(everystate(extending, written([])).stdout, `FAIL One action Action: never fired in any run (line 7 of Lib)${standInHint}`);
+});
+
+test("a step in everystate's wrapper is looked for in what the spec extends or instances", () => {
+  const explore = ['if grep -q "N = 1" "$cfg"; then', explored([["Action", 7, "$token"]], []), "else",
+    explored([["Corrupt", 5]], ["Corrupt(1)"]), "fi"].join("\n");
+  // Other.tla defines Spec too, and in the second case Spec only names a formula that Lib writes.
+  const layouts = [["EXTENDS Lib", "Spec == TRUE"], ["EXTENDS Lib\nSpec == Safety", "Safety == TRUE"], ["INSTANCE Lib", "Spec == TRUE"],
+    ["EXTENDS Naturals, \\* numbers\n  (* the model *) Lib", "Spec == TRUE"]];
+  for (const [spec, lib] of layouts) {
+    const dir = model(twoRuns, spec);
+    writeFileSync(join(dir, "Lib.tla"), `${lib}\n\n\n\n\n\n\\E f \\in F : Corrupt(f)\n`);
+    writeFileSync(join(dir, "Other.tla"), "Spec == TRUE\n");
+    const result = everystate(dir, explore);
+    assert.equal(result.status, 0, `${spec}: ${result.stdout}${result.stderr}`);
+    includes(result.stdout, undecided("Action (line 7 of Lib)"));
+  }
 });
 
 test("a step of another module than the spec's is named with that module", () => {

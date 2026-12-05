@@ -115,6 +115,9 @@ TLC_NEXT_STEP = re.compile(r"^@!@!@STARTMSG 2772:\d+ @!@!@\r?\n(.*)", re.MULTILI
 TLC_ERROR = re.compile(r"^@!@!@STARTMSG \d+:1 @!@!@\r?\n", re.MULTILINE)
 # The start of an unnamed INSTANCE statement, or of a definition such as I(y) == INSTANCE M.
 STATEMENT_HEAD = re.compile(r"INSTANCE\b|[A-Za-z0-9_]+\s*(?:\([^)]*\))?\s*==")
+# The modules whose definitions a module can use, as a list of names after either keyword, read once comments are gone.
+IMPORTS = re.compile(r"\b(?:EXTENDS|INSTANCE)\s+(\w+(?:\s*,\s*\w+)*)")
+COMMENTS = re.compile(r"\\\*[^\n]*|\(\*.*?\*\)", re.DOTALL)
 # One edge of a dot dump with action labels, whose label is the action's name and any arguments.
 DOT_EDGE = re.compile(r'-?\d+ -> -?\d+ \[label="((?:[^"\\]|\\.)*)"')
 # Text whose every double quote opens a string that a later quote closes, where a backslash escapes the next character.
@@ -386,15 +389,28 @@ def _source_at(source, line, column):
     return text[line - 1].expandtabs(8)[column - 1:] if line <= len(text) else None
 
 
-def _spec_module(directory, module):
-    """Return the module that defines Spec, which module may only extend; module where the text does not settle it."""
-    holders = [source.stem for source in directory.glob("*.tla") if re.search(r"^[ \t]*Spec\s*==", read_raw(source), re.MULTILINE)]
-    return holders[0] if len(holders) == 1 else module
-
-
 def _quantified(source, line, column):
     """Whether the module at source holds an existential quantifier at line and column; False for a module it cannot read."""
     return (_source_at(source, line, column) or "").startswith(("\\E", "\\exists"))
+
+
+def _written_in(directory, module, line, column):
+    """Return the module that writes a step of module's Spec at line and column, and whether a quantifier starts there.
+
+    The step stands in module or in one that module extends or instances. Spec may only name a formula of another of
+    them, so each is searched for a quantifier. Finding one in any counts, which can note a step but never pass it.
+    """
+    reached = [module]
+    for name in reached:
+        source = directory / f"{name}.tla"
+        if source.is_file():
+            for found in re.findall(r"\w+", ",".join(IMPORTS.findall(COMMENTS.sub(" ", read_raw(source))))):
+                if found not in reached:
+                    reached.append(found)
+    quantifiers = [name for name in reached if _quantified(directory / f"{name}.tla", line, column)]
+    holders = quantifiers or [name for name in reached if (directory / f"{name}.tla").is_file()
+                              and re.search(r"^[ \t]*Spec\s*==", read_raw(directory / f"{name}.tla"), re.MULTILINE)]
+    return holders[0] if len(holders) == 1 else module, bool(quantifiers)
 
 
 def _merged(directory, step):
@@ -630,22 +646,22 @@ class Everystate(_Engine):
         """List module's actions under config, which holds no checks, as a postcondition prints TLCGet("spec").actions.
 
         everystate lists a step quantified over an empty set at the quantifier itself, under the name of the operator around it.
-        For a step written in Spec it names the root module, here the wrapper, in place of the one that defines Spec.
+        For a step written in Spec it names the root module, here the wrapper, in place of the one that writes it.
         """
         token = f"Actions{uuid.uuid4().hex}"
         tuples = f'<<a.name, a.location.beginLine, a.location.beginColumn, a.location.module>> : a \\in TLC{token}!TLCGet("spec").actions'
         definitions = f'Listed{token} == TLC{token}!PrintT(<<"{token}", {{{tuples}}}>>)\n'
         status, log, timed_out = self._run_listing(directory, module, f"{config}POSTCONDITION Listed{token}\n", token, definitions,
                                                    progress_label)
-        written_in = _spec_module(directory, module)
         # The releases print the set on one line; main wraps a long value as TLC does, so any space in it may be a newline.
         printed = re.search(rf'^<<\s*"{token}",\s*\{{(.*?)\}}\s*>>$', log, re.MULTILINE | re.DOTALL)
-        listed = frozenset(
-            Step(name, source, int(number), seen_as=name, place=f"{source} {column}",
-                 quantified=_quantified(directory / f"{source}.tla", int(number), int(column)))
-            for name, number, column, found in re.findall(r'<<\s*"([^"]+)",\s*(\d+),\s*(\d+),\s*"([^"]+)"\s*>>', printed[1] if printed else "")
-            for source in (written_in if found == token else found,))
-        return Exploration(status, log, timed_out, listed=listed)
+        listed = []
+        for name, number, at, found in re.findall(r'<<\s*"([^"]+)",\s*(\d+),\s*(\d+),\s*"([^"]+)"\s*>>', printed[1] if printed else ""):
+            line, column = int(number), int(at)
+            source, quantified = (_written_in(directory, module, line, column) if found == token
+                                  else (found, _quantified(directory / f"{found}.tla", line, column)))
+            listed.append(Step(name, source, line, seen_as=name, place=f"{source} {column}", quantified=quantified))
+        return Exploration(status, log, timed_out, listed=frozenset(listed))
 
     def fired_actions(self, directory, module, config, progress_label):
         """Explore module's states under config, which holds no checks, and return the actions that fired.
@@ -1036,9 +1052,9 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
     runs holds the spec's passing (task, distinct states) pairs. Each lists its steps first, since a step quantified
     over a constant set shows only in the runs whose set holds a value. The runs that list a step not yet seen to
     fire are then explored, smallest first. everystate also lists a quantifier over an empty set, as a step at the
-    quantifier, so a step that starts at a quantifier fails only when every run lists it. When only some do, it gets
-    a NOTE unless the runs show that it stands for an empty set. A step that fired, but that the engine cannot tell
-    from another, gets a NOTE in place of a PASS.
+    quantifier, and nothing in a listing tells it from a real step that starts at one. So a step at a quantifier that
+    never fired fails only when every run lists it, and otherwise gets a NOTE. A step that fired, but that the engine
+    cannot tell from another, gets a NOTE in place of a PASS.
     """
     ordered = sorted(runs, key=lambda entry: entry[1])
     name = Path(ordered[0][0].spec).name.removesuffix(".tla")
@@ -1079,13 +1095,7 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
         if failed := failure(task, seen):
             return failed
         unseen = frozenset(step for step in unseen if step.seen_as not in seen.fired)
-    # A real step is missing from a run only where a quantifier around it is over an empty set, and that run then
-    # lists a step at that quantifier, which cannot fire. So a doubtful step stands for an empty set when some run
-    # without it lists no doubtful step but ones that fired under a name of their own.
-    maybe_empty = doubtful & (unseen | _alike(listed))
-    empty = frozenset(step for step in doubtful
-                      if any(not listing & maybe_empty for listing in listings if step not in listing))
-    unproven = [step for step in (unseen & doubtful) - empty if step.name not in exempt]
+    unproven = [step for step in unseen & doubtful if step.name not in exempt]
     failing = unseen & judged
     capped = bool(failing and limit and ordered[-1][1] > limit)
     undecided = []
@@ -1098,13 +1108,13 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
     if merged := [step for step in listed - doubtful - unseen if step.merged]:
         undecided.append(f"the steps that TLC counts together as {_named(merged, name)}, as it does all that an INSTANCE brings in; "
                          "use TLC_ENGINE=everystate")
-    # A step that stands for an empty set cannot fire, so it hides no other step of its name.
-    if shared := [step for step in (_alike(listed - empty) & (judged | doubtful)) - unseen if step.name not in exempt]:
+    if shared := [step for step in (_alike(listed) & (judged | doubtful)) - unseen if step.name not in exempt]:
         undecided.append(f"each step named {_named(shared, name)}, as {checker.name} reports only the name; "
                          "use TLC_ENGINE=tlc or give each step its own operator")
-    # A set empty for only some values of an outer quantifier leaves in every run a step that no run shows to stand for it.
+    # A set empty for only some values of an outer quantifier leaves in every run a step that cannot fire.
     at_quantifier = {step.name for step in failing if step.quantified}
-    hint = f"; {checker.name} lists a quantifier over an empty set as a step too, so check with TLC_ENGINE=tlc"
+    hint = (f"; {checker.name} also lists a quantifier over an empty set as a step, "
+            "so check with TLC_ENGINE=tlc if this set can be empty")
     results = [] if capped else [
         Result(Outcome.FAIL, name, operator=action, kind="action",
                detail=f"never fired in any run ({_at(places, name)}){hint if action in at_quantifier else ''}")
