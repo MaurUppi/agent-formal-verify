@@ -257,14 +257,13 @@ test("kani-frame-size: a Claude run that does everything the case asks passes ev
   const workspace = join(dir, "work");
   mkdirSync(join(workspace, "src"), { recursive: true });
   writeFileSync(join(workspace, "src/lib.rs"), "// Source read at 371e880\n");
-  const lib_ = "/ws/src/lib.rs";
   const yes = join(dir, "yes.py");
   writeFileSync(yes, "print('PASS')\n");
   const stream = claudeStream([
     step("Skill", { skill: "agent-formal-verify:formal-verify" }, "Launching skill"),
     shell("python3 sync.py", "SYNC " + "a".repeat(40) + " from x"),
     shell("git log -p 371e880..HEAD", "diff"),
-    shell("python3 baseline.py record src/lib.rs", `RECORDED ${lib_} ${"b".repeat(64)}`),
+    shell("python3 baseline.py record src/lib.rs", `RECORDED /ws/src/lib.rs ${"b".repeat(64)}`),
     edit("src/lib.rs"),
     shell("bash kani-check.sh", "SUMMARY 2 of 2 harnesses passed"),
     shell("python3 baseline.py compare src/lib.rs", "SUMMARY 1 unchanged, 0 changed"),

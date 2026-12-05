@@ -113,7 +113,7 @@ def read_file(workspace, path):
     return target.read_text(encoding="utf8", errors="replace") if target.is_file() else None
 
 
-def judge_prompt(check, run, subject):
+def judge_prompt(check, subject):
     return (f"You grade one criterion for an agent's work. Criterion:\n{check['criteria']}\n\n"
             f"Work to grade ({check['focus']}):\n{subject}\n\n"
             "Answer with PASS or FAIL as the first word, then one sentence of reason.\n")
@@ -126,13 +126,14 @@ def check_judge(check, run, judge):
     if focus == "reply":
         subject = run.reply
     elif focus.startswith("file:"):
-        subject = read_file(run.workspace, focus[5:])
+        path = focus[len("file:"):]
+        subject = read_file(run.workspace, path)
         if subject is None:
-            return SKIP, f"workspace file {focus[5:]} not available"
+            return SKIP, f"workspace file {path} not available"
     else:
         raise UsageError(f"check {check['name']}: focus must be reply or file:<path>")
     try:
-        done = subprocess.run(shlex.split(judge), check=False, input=judge_prompt(check, run, subject), text=True, capture_output=True,
+        done = subprocess.run(shlex.split(judge), check=False, input=judge_prompt(check, subject), text=True, capture_output=True,
                               timeout=JUDGE_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         return SKIP, f"judge did not run: {error}"
@@ -143,14 +144,16 @@ def check_judge(check, run, judge):
     return SKIP, f"judge exit {done.returncode} gave no PASS or FAIL"
 
 
+def pass_if(found):
+    return (PASS, "") if found else (FAIL, "")
+
+
 def run_check(check, run, judge=None):
     kind = check["kind"]
     if kind == "skill":
-        found = any(c.kind == "skill" and c.skill == check["skill"] and c.ok for c in run.calls)
-        return (PASS, "") if found else (FAIL, "")
+        return pass_if(any(c.kind == "skill" and c.skill == check["skill"] and c.ok for c in run.calls))
     if kind == "command":
-        found = any(matches(check["pattern"], c.command) for _, c in shell_calls(run))
-        return (PASS, "") if found else (FAIL, "")
+        return pass_if(any(matches(check["pattern"], c.command) for _, c in shell_calls(run)))
     if kind == "output":
         return check_output(check, run)
     if kind == "before_edit":
@@ -161,9 +164,9 @@ def run_check(check, run, judge=None):
         text = read_file(run.workspace, check["path"])
         if text is None:
             return SKIP, f"workspace file {check['path']} not available"
-        return (PASS, "") if matches(check["pattern"], text) else (FAIL, "")
+        return pass_if(matches(check["pattern"], text))
     if kind == "reply":
-        return (PASS, "") if matches(check["pattern"], run.reply) else (FAIL, "")
+        return pass_if(matches(check["pattern"], run.reply))
     return check_judge(check, run, judge)
 
 

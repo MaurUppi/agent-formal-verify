@@ -83,12 +83,13 @@ def real_home():
 def copy_package(root, plugin):
     """Copy what the npm package ships: the entries of package.json files, less its exclusions."""
     package = json.loads((root / "package.json").read_text(encoding="utf8"))
-    entries = [name for name in package.get("files", []) if not name.startswith("!")]
-    excluded = [name[1:].rstrip("/") for name in package.get("files", []) if name.startswith("!")]
+    files = package.get("files", [])
+    entries = [name for name in files if not name.startswith("!")]
+    excluded = [name[1:].rstrip("/") for name in files if name.startswith("!")]
 
     def ignore(directory, names):
-        base = Path(directory).relative_to(root).as_posix()
-        return [n for n in names if any(fnmatch(f"{base}/{n}" if base != "." else n, pattern) for pattern in excluded)]
+        base = Path(directory).relative_to(root)
+        return [n for n in names if any(fnmatch((base / n).as_posix(), pattern) for pattern in excluded)]
 
     plugin.mkdir(parents=True)
     shutil.copy2(root / "package.json", plugin / "package.json")

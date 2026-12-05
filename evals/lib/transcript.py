@@ -68,11 +68,14 @@ def events(lines):
 def relative(path, *workspaces):
     """Return path relative to the first workspace that holds it, else path without a leading ./."""
     path = path or ""
-    for workspace in workspaces if path.startswith("/") else ():
-        for root in {workspace, os.path.realpath(workspace), re.sub(r"^/private(?=/)", "", workspace)} if workspace else ():
-            root = root.rstrip("/")
-            if path.startswith(root + "/"):
-                return path[len(root) + 1:]
+    if path.startswith("/"):
+        for workspace in workspaces:
+            if not workspace:
+                continue
+            for root in {workspace, os.path.realpath(workspace), re.sub(r"^/private(?=/)", "", workspace)}:
+                root = root.rstrip("/")
+                if path.startswith(root + "/"):
+                    return path[len(root) + 1:]
     while path.startswith("./"):
         path = path[2:]
     return path
@@ -148,8 +151,9 @@ def read_claude(lines, workspace=None):
                         # A background run's output arrives through a Read of its output file, one numbered line each.
                         owner["output"] += "\n" + re.sub(r"(?m)^\s*\d+\t", "", call["output"])
     usages = results or list(fallback.values())
-    tokens = [(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0), u.get("output_tokens", 0)) for u in usages]
-    usage = Usage(len(message_ids), sum(t[0] for t in tokens), sum(t[1] for t in tokens))
+    tokens_in = sum(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0) for u in usages)
+    tokens_out = sum(u.get("output_tokens", 0) for u in usages)
+    usage = Usage(len(message_ids), tokens_in, tokens_out)
     return _run(workspace or stream_cwd, _finish(entries, workspace, stream_cwd), texts, usage)
 
 
