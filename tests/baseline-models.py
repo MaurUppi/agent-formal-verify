@@ -3,6 +3,7 @@
 """Check that the baseline rejects specification narrowing that makes real verifier failures pass."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -86,7 +87,7 @@ Done == <>(x = 3)
 ====
 """)
         matrix.write_text("spec One.tla\ncheck PROPERTIES Done\nrun base |\n")
-        assert "Temporal properties were violated" in run(1, "tlc-matrix.sh", matrix)
+        assert re.search(r"Temporal (properties were|property Done was) violated", run(1, "tlc-matrix.sh", matrix))
         run(0, "baseline.py", "record", record, matrix)
         spec.write_text(spec.read_text().replace("vars == <<x, aux>>", "vars == <<x>>"))
         run(0, "tlc-matrix.sh", matrix)
