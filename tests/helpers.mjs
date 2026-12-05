@@ -74,18 +74,54 @@ export function installKani(dir, config = {}) {
   writeJson(join(dir, "driver.json"), { version: KANI, harnesses: {}, ...config });
   return dir;
 }
-export function fakeTlc(dir, body) {
+const completed = 'echo "Model checking completed. No error has been found."';
+// One entry of TLC's coverage statistics as its -tool output sends it, under the code of a next-state step (2772) or of
+// the initial predicate (2773): a name, its place, and the distinct states and the states it generated.
+export const entry = (name, place, generated, code = 2772) => `@!@!@STARTMSG ${code}:0 @!@!@\n<${name} ${place}>: ${generated}:${generated}`;
+export const covered = (name, generated, line = 1) => entry(name, `line ${line}, col 1 to line ${line}, col 4 of module One`, generated);
+// The matrix runner lists a passing spec's actions and explores it again to see which fire. The fakes answer both
+// with `explore`, apart from the body, which then sees only the matrix's own runs and reach checks.
+// Action is TLC's own name for a step no operator surrounds, so the default needs no module that defines it.
+export function fakeTlc(dir, body, explore = `echo "${covered("Action", 1)}"; ${completed}`) {
   return command(dir, "tlc-java", [
     'if [[ "$*" == *"-help"* ]]; then',
     '  echo "TLC - provides model checking and simulation of TLA+ specifications - Version 2.19 of 08 August 2024"',
     '  exit 0',
     'fi',
     '[ "$1" = "-version" ] && exit 0',
+    'if [[ "$*" == *" -coverage "* ]]; then',
+    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
+    explore,
+    'exit 0',
+    'fi',
     body,
   ].join("\n"));
 }
-export function fakeEverystate(dir, body, version = "0.4.6") {
-  return command(dir, "everystate", `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }\n` + body);
+// What everystate gives: for a listing, the actions its postcondition prints, each at column 1 of module One unless
+// it names another, and for an exploration, a dump with one edge per fired label. The releases print the listing on one
+// line; with wrapped, it is laid out as everystate's main branch prints it, which is TLC's way, a value to a line.
+export const explored = (listed, labels, { wrapped = false } = {}) => {
+  const [open, between, close] = wrapped ? ["<< ", ",\n        ", " >>"] : ["<<", ", ", ">>"];
+  const tuple = ([name, line, module = "One"]) => `${open}${[`\\"${name}\\"`, line, 1, `\\"${module}\\"`].join(between)}${close}`;
+  const set = wrapped ? `{ ${listed.map(tuple).join(",\n     ")} }` : `{${listed.map(tuple).join(", ")}}`;
+  return [
+    'graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
+    'token=$(sed -n "s/^POSTCONDITION Listed//p" "$cfg")',
+    wrapped ? `echo "<< \\"$token\\",\n   ${set} >>"` : `echo "<<\\"$token\\", ${set}>>"`,
+    ...labels.map((label) => `[ -z "$graph" ] || printf '%s\\n' '1 -> 2 [label="${label}",color="black",fontcolor="black"];' >> "$graph"`),
+    completed,
+  ].join("\n");
+};
+export function fakeEverystate(dir, body, version = "0.4.6", explore = explored([["Step", 1]], ["Step"])) {
+  return command(dir, "everystate", [
+    `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }`,
+    'cfg=$(printf "%s\\n" "$@" | grep "MC.cfg$")',
+    'if [[ "$*" == *" -dump "* ]] || grep -q "^POSTCONDITION Listed" "$cfg" 2>/dev/null; then',
+    explore,
+    'exit 0',
+    'fi',
+    body,
+  ].join("\n"));
 }
 export const leanPin = "leanprover/lean4:v4.34.1";
 // A fake elan line that lists the pin as installed, as the Lean checker asks before any elan run.
