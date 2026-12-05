@@ -52,6 +52,10 @@ USAGE = "usage: lean-check.sh <lake-project-dir> [--freeze] [<file.lean> ...]"
 SORRY = re.compile(r"(warning|error): .*: declaration uses .sorry.")
 AUDITED = re.compile(r"AUDITED [0-9]+ declarations")
 BLANK = re.compile(r"[ \t\n\r\f\v]*")
+# A Lake log line that starts a message or a build job; the lines up to the next one continue the message. Lean's
+# info and warning messages start with their position, so a message's own text, such as the info: [1, 2, 3] that a
+# failed #guard_msgs quotes, continues it.
+LOG_ENTRY = re.compile(r"(?:info|warning): .*:[0-9]+:[0-9]+: |error: |\S+ \[[0-9]+/[0-9]+\] ")
 OLD_LAKE = re.compile(r"error: (unknown command 'query'|invalid script spec)")
 ANALYSIS = HERE / "lean-analysis.lean"
 # The pin's own compiler builds lean-analysis.lean into a program, as Lake builds an executable that supports the
@@ -457,6 +461,31 @@ def check_statements(toolchain, modules, sources, out):
     return int(failed)
 
 
+def failed_build(log, limit=40):
+    """Return the lines of a failed build's log to print: up to limit lines of error messages, then its last lines.
+
+    Lean writes #eval output and the messages of later declarations after an error, so the last lines alone can leave
+    the error out. A line marks each run of two or more lines left out; a single line is printed instead.
+    """
+    log = [line for line in log if not BLANK.fullmatch(line)]
+    shown = set(range(max(len(log) - limit, 0), len(log)))
+    errors, in_error = [], False
+    for index, line in enumerate(log):
+        if LOG_ENTRY.match(line):
+            in_error = line.startswith("error: ")
+        if in_error:
+            errors.append(index)
+    shown.update(errors[:limit])
+    selected, previous = [], None
+    for index in sorted(shown):
+        if previous is not None and index > previous + 1:
+            gap = index - previous - 1
+            selected.append(log[previous + 1] if gap == 1 else f"... {gap} lines left out")
+        selected.append(log[index])
+        previous = index
+    return selected
+
+
 def statements(action):
     """Run a frozen-record step on a line sink and return its status and output; an unreadable record fails the step."""
     output = []
@@ -485,7 +514,10 @@ def check(project, files, freeze, out):
 
 
 def checked(project, toolchain, files, freeze, out, work):
-    """Build, audit, compare frozen statements, check witnesses and replay, in that order, stopping at the first failure."""
+    """Build, audit, compare frozen statements, check witnesses and replay, in that order, stopping at the first failure.
+
+    An unfinished proof or an added axiom fails the audit but still lets the check compare the frozen statements.
+    """
     lake = ["elan", "run", toolchain, "lake", "--dir", project]
     # Lake builds a module named by its source path and rejects a path that no library owns, so naming every
     # source leaves no file unchecked. Its query command prints the .olean of each, which names the modules to
@@ -544,13 +576,18 @@ def checked(project, toolchain, files, freeze, out, work):
                 audit_status = 1
     axioms = [line for line in audit if line.startswith("AXIOMS ")]
 
+    def compare(sink):
+        if len(modules) != len(sources):
+            raise ValueError("Lake did not return one module per source")
+        action = freeze_statements if freeze else check_statements
+        return action(toolchain, declarations(audit), zip(modules, map(Path, sources)), sink)
     if status or not freeze and sorries or axioms or audit_status:
         out(f"FAIL {scope}: {len(sorries)} unfinished proofs (sorry), {len(axioms)} declarations on an added axiom, "
             f"lake exit {status}")
         for line in sorries + axioms:
             out(line)
         if status:
-            for line in [line for line in log if not BLANK.fullmatch(line)][-40:]:
+            for line in failed_build(log):
                 out(line)
         if any(line.startswith("error: unknown module source path") for line in log):
             out("no library owns that file; import it from a built module or move it out of the project")
@@ -562,12 +599,14 @@ def checked(project, toolchain, files, freeze, out, work):
                 out(line)
             if any("environment already contains" in line for line in audit):
                 out("two modules declare the same name; put each model in a namespace of its own")
+        # --freeze writes no record while an added axiom fails it.
+        if not (status or audit_status or freeze):
+            statement_status, output = statements(compare)
+            if statement_status:
+                out(f"FAIL {scope}: frozen statements differ or could not be checked")
+                for line in output:
+                    out(line)
         return 1
-    def compare(sink):
-        if len(modules) != len(sources):
-            raise ValueError("Lake did not return one module per source")
-        action = freeze_statements if freeze else check_statements
-        return action(toolchain, declarations(audit), zip(modules, map(Path, sources)), sink)
     statement_status, output = statements(compare)
     if statement_status:
         out(f"FAIL {scope}: frozen statements differ or could not be checked")
