@@ -29,8 +29,9 @@ import grade
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 SCAFFOLD_TIMEOUT_SECONDS = 1800
 HARNESSES = ("opencode", "pi")
-# OpenCode's permission actions for its subagent and question tools, confirmed with `opencode debug agents`.
-OPENCODE_DENIED = {"question": "deny", "subagent": "deny"}
+# OpenCode's permission actions for its subagent and question tools, confirmed with `opencode debug agents`, and for
+# execute, whose code can create automations that outlive the run. Denying execute takes it out of the agent's tools.
+OPENCODE_DENIED = {"question": "deny", "subagent": "deny", "execute": "deny"}
 
 
 def execution_block(yaml_text):
@@ -142,6 +143,12 @@ def opencode_env(env, home, plugin, real):
     return env
 
 
+def pi_prompt_files(real):
+    """Return the files in Pi's agent dir that Pi adds to the system prompt whatever flags it is given."""
+    agent = Path(real) / ".pi/agent"
+    return [str(agent / name) for name in ("SYSTEM.md", "APPEND_SYSTEM.md") if (agent / name).exists()]
+
+
 def pi_command(model, prompt, plugin, real):
     skills = [arg for name in ("formal-verify", "setup") for arg in ("--skill", str(plugin / "skills" / name))]
     return ["pi", "-p", "--mode", "json", "--model", model, "--agent-dir", str(Path(real) / ".pi/agent"), "--no-session",
@@ -226,7 +233,12 @@ def main(argv=None):
     except grade.UsageError as error:
         print(f"run.py: {error}", file=sys.stderr)
         return 2
-    out_dir = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="afv-harness-"))
+    prompt_files = pi_prompt_files(args.real_home) if args.harness == "pi" else []
+    if prompt_files:
+        print(f"run.py: Pi would add {' and '.join(prompt_files)} to every run's system prompt; move them aside first",
+              file=sys.stderr)
+        return 2
+    out_dir =Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="afv-harness-"))
     out_dir.mkdir(parents=True, exist_ok=True)
     status = 0
     for name in names:

@@ -101,7 +101,7 @@ test("run.py runs a case on OpenCode with a staged home, a plugin copy and no st
   }
   assert.match(env, /^OPENCODE_DISABLE_CLAUDE_CODE=1$/m);
   const config = JSON.parse(env.match(/^OPENCODE_CONFIG_CONTENT=(.*)$/m)[1]);
-  assert.deepEqual(config, { plugin: [`file://${join(run, "home/plugin")}`], permission: { question: "deny", subagent: "deny" } });
+  assert.deepEqual(config, { plugin: [`file://${join(run, "home/plugin")}`], permission: { question: "deny", subagent: "deny", execute: "deny" } });
   assert.equal(JSON.parse(readFileSync(join(run, "grades.json"), "utf8")).harness, "opencode");
   assert.ok(existsSync(join(run, "events.jsonl")) && existsSync(join(run, "stderr.txt")));
 });
@@ -117,6 +117,19 @@ test("run.py runs a case on Pi with the real agent dir and the two skills", () =
   assert.deepEqual(argv.slice(0, -1), ["-p", "--mode", "json", "--model", "prov/m", "--agent-dir", join(dir, "real/.pi/agent"), "--no-session",
     "--no-context-files", "--no-skills", "--no-extensions", "--no-prompt-templates", "--no-themes", "--no-mcp",
     "--skill", join(plugin, "skills/formal-verify"), "--skill", join(plugin, "skills/setup"), "Do the work.\nSecond line."].flatMap((a) => a.split("\n")));
+});
+
+test("run.py refuses to run Pi when its agent dir would change the system prompt", () => {
+  for (const name of ["SYSTEM.md", "APPEND_SYSTEM.md"]) {
+    const dir = fakeRoot();
+    mkdirSync(join(dir, "real/.pi/agent"), { recursive: true });
+    writeFileSync(join(dir, "real/.pi/agent", name), "Always answer in French.\n");
+    const done = runner(dir, ["--harness", "pi", "--model", "prov/m", "--case", "fake"]);
+    assert.equal(done.status, 2, name);
+    assert.ok(done.stderr.includes(`Pi would add ${join(dir, "real/.pi/agent", name)} to every run's system prompt`), done.stderr);
+    assert.doesNotMatch(done.stdout, /^RUN /m, name);
+    assert.equal(runner(dir, ["--harness", "opencode", "--model", "prov/m", "--case", "fake"]).status, 0, name);
+  }
 });
 
 // The agent runs with its tools approved and no sandbox, so a token exported in the caller's shell must not reach it.
