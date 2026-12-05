@@ -514,7 +514,10 @@ def check(project, files, freeze, out):
 
 
 def checked(project, toolchain, files, freeze, out, work):
-    """Build, audit, compare frozen statements, check witnesses and replay, in that order, stopping at the first failure."""
+    """Build, audit, compare frozen statements, check witnesses and replay, in that order, stopping at the first failure.
+
+    An unfinished proof or an added axiom fails the audit but still lets the check compare the frozen statements.
+    """
     lake = ["elan", "run", toolchain, "lake", "--dir", project]
     # Lake builds a module named by its source path and rejects a path that no library owns, so naming every
     # source leaves no file unchecked. Its query command prints the .olean of each, which names the modules to
@@ -573,6 +576,11 @@ def checked(project, toolchain, files, freeze, out, work):
                 audit_status = 1
     axioms = [line for line in audit if line.startswith("AXIOMS ")]
 
+    def compare(sink):
+        if len(modules) != len(sources):
+            raise ValueError("Lake did not return one module per source")
+        action = freeze_statements if freeze else check_statements
+        return action(toolchain, declarations(audit), zip(modules, map(Path, sources)), sink)
     if status or not freeze and sorries or axioms or audit_status:
         out(f"FAIL {scope}: {len(sorries)} unfinished proofs (sorry), {len(axioms)} declarations on an added axiom, "
             f"lake exit {status}")
@@ -591,12 +599,14 @@ def checked(project, toolchain, files, freeze, out, work):
                 out(line)
             if any("environment already contains" in line for line in audit):
                 out("two modules declare the same name; put each model in a namespace of its own")
+        # --freeze writes no record while an added axiom fails it.
+        if not (status or audit_status or freeze):
+            statement_status, output = statements(compare)
+            if statement_status:
+                out(f"FAIL {scope}: frozen statements differ or could not be checked")
+                for line in output:
+                    out(line)
         return 1
-    def compare(sink):
-        if len(modules) != len(sources):
-            raise ValueError("Lake did not return one module per source")
-        action = freeze_statements if freeze else check_statements
-        return action(toolchain, declarations(audit), zip(modules, map(Path, sources)), sink)
     statement_status, output = statements(compare)
     if statement_status:
         out(f"FAIL {scope}: frozen statements differ or could not be checked")

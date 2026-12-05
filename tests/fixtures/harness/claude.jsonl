@@ -1,0 +1,12 @@
+{"type": "system", "subtype": "init", "cwd": "/tmp/ws"}
+{"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "Loading the skill."}]}}
+{"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Skill", "input": {"skill": "agent-formal-verify:setup"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Launching skill: agent-formal-verify:setup", "is_error": false}]}}
+{"type": "assistant", "message": {"id": "m2", "role": "assistant", "content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "ls /nonexistent-afv-probe"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "content": "Exit code 1\nls: /nonexistent-afv-probe: No such file or directory", "is_error": true}]}}
+{"type": "assistant", "message": {"id": "m3", "role": "assistant", "content": [{"type": "tool_use", "id": "t3", "name": "Edit", "input": {"file_path": "/tmp/ws/notes.txt", "old_string": "gamma", "new_string": "delta"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t3", "content": [{"type": "text", "text": "String to replace not found in file."}], "is_error": true}]}}
+{"type": "assistant", "message": {"id": "m4", "role": "assistant", "content": [{"type": "tool_use", "id": "t4", "name": "Edit", "input": {"file_path": "/tmp/ws/notes.txt", "old_string": "alpha", "new_string": "beta"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t4", "content": "The file /tmp/ws/notes.txt has been updated.", "is_error": false}]}}
+{"type": "assistant", "message": {"id": "m5", "role": "assistant", "content": [{"type": "text", "text": "The setup skill prepares Java, Python, TLC, elan, Lean, Rust and Kani."}]}}
+{"type": "result", "subtype": "success", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5440, "output_tokens": 70}}

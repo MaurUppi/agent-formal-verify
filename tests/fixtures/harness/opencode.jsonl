@@ -1,0 +1,11 @@
+{"type": "step_start", "part": {"type": "step-start"}}
+{"type": "tool_use", "part": {"type": "tool", "id": "c1", "tool": "skill", "state": {"status": "completed", "input": {"id": "setup"}, "output": "<skill_content name=\"setup\">"}}}
+{"type": "step_finish", "part": {"type": "step-finish", "tokens": {"input": 10, "output": 10, "reasoning": 0, "cache": {"read": 1000, "write": 0}}}}
+{"type": "tool_use", "part": {"type": "tool", "id": "c2", "tool": "shell", "state": {"status": "completed", "input": {"command": "ls /nonexistent-afv-probe"}, "output": "ls: /nonexistent-afv-probe: No such file or directory\n", "metadata": {"metadata": {"exit": 1}}}}}
+{"type": "step_finish", "part": {"type": "step-finish", "tokens": {"input": 10, "output": 10, "reasoning": 0, "cache": {"read": 1000, "write": 100}}}}
+{"type": "tool_use", "part": {"type": "tool", "id": "c3", "tool": "edit", "state": {"status": "error", "input": {"path": "notes.txt", "oldString": "gamma", "newString": "delta"}, "error": "Could not find oldString in notes.txt."}}}
+{"type": "step_finish", "part": {"type": "step-finish", "tokens": {"input": 10, "output": 10, "reasoning": 0, "cache": {"read": 1100, "write": 0}}}}
+{"type": "tool_use", "part": {"type": "tool", "id": "c4", "tool": "edit", "state": {"status": "completed", "input": {"path": "/tmp/ws/notes.txt", "oldString": "alpha", "newString": "beta"}, "output": "Edited notes.txt (1 replacement)"}}}
+{"type": "step_finish", "part": {"type": "step-finish", "tokens": {"input": 10, "output": 10, "reasoning": 0, "cache": {"read": 1100, "write": 0}}}}
+{"type": "text", "part": {"type": "text", "text": "The setup skill prepares Java, Python, TLC, elan, Lean, Rust and Kani."}}
+{"type": "step_finish", "part": {"type": "step-finish", "tokens": {"input": 10, "output": 30, "reasoning": 0, "cache": {"read": 1200, "write": 0}}}}

@@ -249,11 +249,18 @@ if grep -q '^PASS ' "$work/frozen.out"; then
 fi
 rejected bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean | tee "$work/frozen.out"
 grep -q 'sorryAx' "$work/frozen.out"
+# A statement weakened while its proof uses sorry still fails as a changed statement.
+sed 's|: (n : Nat) → n = n := fun _ => rfl|: True := sorry|' "$work/frozen/proved" > "$work/frozen/Model/Frozen.lean"
+rejected bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean | tee "$work/frozen.out"
+grep -q '1 unfinished proofs (sorry)' "$work/frozen.out"
+grep -q '^FROZEN Frozen.property: statement changed' "$work/frozen.out"
 cp "$work/frozen/proved" "$work/frozen/Model/Frozen.lean"
 bash "$scripts/lean-check.sh" "$work/frozen" Model/Frozen.lean
+cp "$work/frozen/Model/Frozen.statements" "$work/frozen/before-axiom.json"
 printf 'axiom cheat : False\ntheorem bogus : False := cheat\n' >> "$work/frozen/Model/Frozen.lean"
 rejected bash "$scripts/lean-check.sh" "$work/frozen" --freeze Model/Frozen.lean | tee "$work/frozen.out"
 grep -q '^AXIOMS ' "$work/frozen.out"
+cmp "$work/frozen/before-axiom.json" "$work/frozen/Model/Frozen.statements"
 
 cat > "$work/frozen/Model/Frozen.lean" <<'EOF'
 namespace Frozen
@@ -301,6 +308,50 @@ grep -q '^FROZEN Frozen.step: statement changed' "$work/frozen-opaque.out"
 grep -q '^  definition value changed' "$work/frozen-opaque.out"
 bash "$scripts/lean-check.sh" "$work/frozen-opaque" --freeze Model/Frozen.lean
 bash "$scripts/lean-check.sh" "$work/frozen-opaque" Model/Frozen.lean
+
+# Lean labels each sorry with its line and column, which a record leaves out,
+# so a line added above these definitions leaves their record as it was and a
+# check prints no FROZEN line for them. An edit beside a sorry, to the argument
+# a sorry is applied to, or to the argument of a sorryAx written out by hand
+# still changes the record, and a check reports it while the sorry remains.
+lean_project "$work/frozen-sorry"
+cat > "$work/frozen-sorry/Model/Frozen.lean" <<'EOF'
+namespace Frozen
+def helper (n : Nat) : Nat := sorry
+def pick (n : Nat) (h : 0 < n) : Fin n := ⟨0, by sorry⟩
+def halve (n : Nat) : Nat := if n = 0 then 0 else halve (n / 2)
+decreasing_by sorry
+def app (n : Nat) : Nat := (sorry : Nat → Nat) n
+def explicit (x : Lean.Name) : Nat := (@sorryAx (Lean.Name → Nat) false) x
+end Frozen
+EOF
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+cp "$work/frozen-sorry/Model/Frozen.statements" "$work/frozen-sorry/first.json"
+sed -i.orig '/^namespace Frozen$/a\
+-- one more line above every sorry
+' "$work/frozen-sorry/Model/Frozen.lean"
+rejected bash "$scripts/lean-check.sh" "$work/frozen-sorry" Model/Frozen.lean | tee "$work/frozen-sorry.out"
+if grep -q '^FROZEN' "$work/frozen-sorry.out"; then
+  echo 'FAIL a line added above a sorry changed a frozen statement'
+  exit 1
+fi
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+cmp "$work/frozen-sorry/first.json" "$work/frozen-sorry/Model/Frozen.statements"
+sed -i.orig -e 's|⟨0, by sorry⟩|⟨n - 1, by sorry⟩|' -e 's|Nat) n$|Nat) (n + 1)|' \
+  -e 's|false) x$|false) `foo|' "$work/frozen-sorry/Model/Frozen.lean"
+rejected bash "$scripts/lean-check.sh" "$work/frozen-sorry" Model/Frozen.lean | tee "$work/frozen-sorry.out"
+for name in pick app explicit; do
+  grep -q "^FROZEN Frozen.$name: statement changed" "$work/frozen-sorry.out"
+done
+bash "$scripts/lean-check.sh" "$work/frozen-sorry" --freeze Model/Frozen.lean
+for name in pick app explicit; do
+  entry="\"name\": \"Frozen.$name\""
+  if [ "$(grep -F -A4 "$entry" "$work/frozen-sorry/first.json")" = \
+    "$(grep -F -A4 "$entry" "$work/frozen-sorry/Model/Frozen.statements")" ]; then
+    echo "FAIL Frozen.$name changed beside its sorry and kept its record"
+    exit 1
+  fi
+done
 
 # Lean generates equation lemmas, induction principles and the equations of a
 # private definition's matcher only when a proof uses them, so a proof edit can
