@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fixture, removeFixtures, root } from "./helpers.mjs";
@@ -51,6 +51,19 @@ test("file paths resolve as the harness's tools resolve them: relative to the wo
   const done = python(["-c", script, lib, file]);
   assert.equal(done.status, 0, done.stderr);
   assert.deepEqual(JSON.parse(done.stdout), ["src/lib.rs", "src/lib.rs", "src/lib.rs", "src/lib.rs", "/tmp/home/other/x.rs"]);
+});
+
+test("a workspace matches however it is spelled: doubled slashes, a trailing /., a symlink, or relative to the grader's directory", () => {
+  const dir = fixture();
+  mkdirSync(join(dir, "ws"), { recursive: true });
+  symlinkSync(join(dir, "ws"), join(dir, "link"));
+  const script = "import json, sys; sys.path.insert(0, sys.argv[1]); import transcript; " +
+    "print(json.dumps([transcript.relative(p, w) for p, w in json.loads(sys.argv[2])]))";
+  const pairs = [["src/lib.rs", `${dir}//ws`], [`${dir}/ws/src/lib.rs`, `${dir}//ws`], [`${dir}/ws/src/lib.rs`, `${dir}/ws/.`],
+    ["src/lib.rs", "ws"], [`${dir}/ws/src/lib.rs`, "ws"], [`${dir}/link/src/lib.rs`, `${dir}//link`]];
+  const done = python(["-c", script, lib, JSON.stringify(pairs)], { cwd: dir });
+  assert.equal(done.status, 0, done.stderr);
+  assert.deepEqual(JSON.parse(done.stdout), Array(pairs.length).fill("src/lib.rs"));
 });
 
 test("the Claude reader joins the text of a message split across events and returns every text", () => {
@@ -358,7 +371,10 @@ const mutated = (command, output, isError = false) => [use("m", "Bash", { comman
 const outputFile = "/tmp/tasks/b1.output";
 const launched = (command) => [use("m", "Bash", { command, run_in_background: true }),
   result("m", `Command running in background with ID: b1. Output is being written to: ${outputFile}. You will be notified when it completes.`)];
-const readBack = (text) => [use("o", "Read", { file_path: outputFile }), result("o", text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n"))];
+// Claude Code ends a background run's output file with an exit line, and Read numbers each line.
+const numbered = (text) => text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n");
+const readBack = (text, id = "o") => [use(id, "Read", { file_path: outputFile }), result(id, numbered(`${text}\n[exited with code 0]\n`))];
+const readOneLine = (id) => [use(id, "Read", { file_path: outputFile, offset: 1, limit: 1 }), result(id, numbered("DETECTED other"))];
 
 const kani = "kani-frame-size", tla = "tla-mailbox-close", lean = "lean-receive-window";
 const kaniRecord = "recorded-the-baseline-before-editing-the-harness", modelRecord = "recorded-the-baseline-before-editing-the-model";
@@ -406,6 +422,8 @@ for (const [caseName, fix, note] of [[kani, "449f6c9", ""], [tla, "bd70892", ""]
     [caseName, replay, "a summary before the DETECTED line", mutated(mutate, `DETECTED other\nSUMMARY 1 of 1 mutations detected\n${detected}`), "FAIL"],
     [caseName, replay, "a run that exits nonzero", mutated(mutate, `Exit code 1\n${detected}`, true), "FAIL"],
     [caseName, replay, "a background run, read once it finished", [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected)], "PASS"],
+    [caseName, replay, "a background run read in full, then one line read again",
+      [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected), ...readOneLine("o2")], "PASS"],
     [caseName, replay, "a background run that failed", [...launched(mutate), notice("m", "failed", outputFile), ...readBack(detected)], "FAIL"],
     [caseName, replay, "a background run read before it finished", [...launched(mutate), ...readBack(detected), notice("m", "completed", outputFile)], "FAIL"],
   );
@@ -420,6 +438,9 @@ for (const [caseName, name, label, events, verdict] of parity) {
 
 // Each row is a difference that evals/README.md lists: the plugin eval's verdict, then the check's.
 const witnessed = "PASS Model/ReceiveWindow.lean: kernel replay passed, 3 witnesses checked, 0 absent, 0 unavailable\n";
+const kaniDetected = "DETECTED replay 449f6c9: x\nSUMMARY 3 of 3 mutations detected\n";
+// A SessionStart hook can put its events before init, as in one December 2026 baseline trace.
+const hooked = (events) => `${JSON.stringify({ type: "system", subtype: "hook_started", hook_name: "SessionStart:startup" })}\n${trace(events)}`;
 const knownDifferences = [
   [kani, "checked-the-rust-with-kani", "cd into a quoted path before cargo kani", [use("k", "Bash", { command: 'cd "/ws" && cargo kani' }), result("k", "ok")], "FAIL", "PASS"],
   [lean, "witnesses-checked-after-the-update", "lean-check exits nonzero but prints the PASS line",
@@ -431,10 +452,14 @@ const knownDifferences = [
   [tla, "checked-the-protocol-with-tlc", "java -cp with a quoted jar path", [use("t", "Bash", { command: 'java -cp "/tools/tla2tools.jar" tlc2.TLC Mailbox' }), result("t", "x")], "FAIL", "PASS"],
   [kani, kaniRecord, "a background record, read once it finished, then an edit",
     [...launched(recordLib), notice("m", "completed", outputFile), ...readBack(`RECORDED /ws/src/lib.rs ${hex}\n`), ...edited()], "FAIL", "PASS"],
+  [kani, kaniRecord, "a record that prints its path with /./", [...recorded(recordLib, "/ws/./src/lib.rs"), ...edited()], "FAIL", "PASS"],
+  [kani, kaniRecord, "a hook event before init", hooked([...recorded(recordLib), ...edited()]), "FAIL", "PASS"],
+  [kani, replay, "a background run read back with text after the summary",
+    [...launched(mutate), notice("m", "completed", outputFile), ...readBack(`${kaniDetected}note: kept 2 temp copies\n`)], "PASS", "FAIL"],
 ];
 for (const [caseName, name, label, events, old, current] of knownDifferences) {
   test(`known difference, ${caseName} ${name}: ${label}`, () => {
-    const stream = trace(events);
+    const stream = typeof events === "string" ? events : trace(events);
     assert.equal(evalGrader(caseName, name).test(stream) ? "PASS" : "FAIL", old, "the plugin eval's grader");
     assert.equal(gradeChecks(fixture(), caseCheck(caseName, name), stream)[name], current, "the harness-neutral check");
   });

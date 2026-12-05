@@ -82,13 +82,14 @@ def relative(path, *workspaces):
     path = path or ""
     first = next((workspace for workspace in workspaces if workspace), None)
     if path and first and not path.startswith("/"):
-        path = posixpath.join(first, path)
+        path = posixpath.join(os.path.abspath(first), path)
     if path.startswith("/"):
         path = posixpath.normpath(path)
         for workspace in workspaces:
             if not workspace:
                 continue
-            for root in {workspace, os.path.realpath(workspace), re.sub(r"^/private(?=/)", "", workspace)}:
+            spellings = {os.path.abspath(workspace), os.path.realpath(workspace)}
+            for root in spellings | {re.sub(r"^/private(?=/)", "", root) for root in spellings}:
                 root = root.rstrip("/")
                 if path.startswith(root + "/"):
                     return path[len(root) + 1:]
@@ -130,8 +131,8 @@ CLAUDE_EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 def read_claude(lines, workspace=None):
     """Read Claude Code stream-json. Assistant events repeat per content block under one message id.
 
-    A shell run sent to the background ends with a task notification, which says whether it completed. Its output is
-    the last Read of its output file after that notification.
+    A shell run sent to the background ends with a task notification, which says whether it completed. Each Read of
+    its output file after that notification adds a copy of the shell call with that Read's text as its output.
     """
     pending, entries, texts, message_ids = {}, [], [], []
     results, fallback = [], {}
@@ -168,8 +169,10 @@ def read_claude(lines, workspace=None):
                     call.update(output=_text_of(block.get("content")), ok=not block.get("is_error"), answered=position)
                     owner = finished.get(call["path"]) if call["kind"] == "read" and call["ok"] else None
                     if owner is not None:
-                        # The Read shows the output file one numbered line at a time.
-                        owner.update(output=re.sub(r"(?m)^ *\d+\t", "", call["output"]), answered=position)
+                        # The Read numbers each line, and Claude Code ends the file with the run's exit line.
+                        text = re.sub(r"(?m)^ *\d+\t", "", call["output"])
+                        text = re.sub(r"\n*\[exited with code -?\d+\]\n*\Z", "\n", text)
+                        entries.append({**owner, "output": text, "answered": position})
     usages = results or list(fallback.values())
     tokens_in = sum(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0) for u in usages)
     tokens_out = sum(u.get("output_tokens", 0) for u in usages)
@@ -197,8 +200,8 @@ OPENCODE_EDITS = {"edit", "write", "multiedit", "patch", "apply_patch"}
 def read_opencode(lines, workspace=None):
     """Read `opencode run --format json`. Events carry no cwd, so the workspace is passed in.
 
-    A tool part arrives when its tool has finished, so its start and end times order the calls. A stream that lacks
-    them falls back to the order of the parts.
+    A tool part arrives when its tool has finished, so its start and end times order the calls. If any part lacks
+    them, every call takes its place in the order of the parts instead.
     """
     entries, texts = [], []
     requests = tokens_in = tokens_out = 0
