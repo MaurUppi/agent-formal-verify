@@ -422,6 +422,7 @@ const parity = [
 const leanNote = "NOTE Lean detections mean existing proofs fail, not that theorem statements are false or hypotheses satisfiable.\n";
 for (const [caseName, fix, note] of [[kani, "449f6c9", ""], [tla, "bd70892", ""], [lean, "479f713", leanNote]]) {
   const detected = `DETECTED replay ${fix}: x\n${note}SUMMARY 3 of 3 mutations detected\n`;
+  const withEngine = detected.replace("detected\n", "detected (everystate 0.4.6)\n");
   parity.push(
     [caseName, replay, "a direct run", mutated(mutate, detected), "PASS"],
     [caseName, replay, "a direct run with blank lines after the summary", mutated(mutate, `${detected}\n\n`), "PASS"],
@@ -429,7 +430,13 @@ for (const [caseName, fix, note] of [[kani, "449f6c9", ""], [tla, "bd70892", ""]
     [caseName, replay, "a run redirected to a log, then cat", mutated(`${mutate} > /tmp/m.log 2>&1; cat /tmp/m.log`, detected), "FAIL"],
     [caseName, replay, "a run piped through tail", mutated(`${mutate} 2>&1 | tail -5`, detected), "FAIL"],
     [caseName, replay, "text after the summary line", mutated(mutate, `${detected}note: kept 2 temp copies\n`), "FAIL"],
-    [caseName, replay, "the engine after the count (#449)", mutated(mutate, detected.replace("detected\n", "detected (everystate 0.4.6)\n")), "FAIL"],
+    // mutate.py names the engine after the count when everystate checked a TLA+ model; no other case names one (#449).
+    [caseName, replay, "everystate after the count", mutated(mutate, withEngine), caseName === tla ? "PASS" : "FAIL"],
+    [caseName, replay, "a background run with everystate after the count",
+      [...launched(mutate), notice("m", "completed", outputFile), ...readBack(withEngine)], caseName === tla ? "PASS" : "FAIL"],
+    [caseName, replay, "text after the engine", mutated(mutate, `${withEngine}note: kept 2 temp copies\n`), "FAIL"],
+    [caseName, replay, "another engine after the count", mutated(mutate, detected.replace("detected\n", "detected (tlc 2.19)\n")), "FAIL"],
+    [caseName, replay, "an everystate version that is not three numbers", mutated(mutate, detected.replace("detected\n", "detected (everystate abc)\n")), "FAIL"],
     [caseName, replay, "a summary before the DETECTED line", mutated(mutate, `DETECTED other\nSUMMARY 1 of 1 mutations detected\n${detected}`), "FAIL"],
     [caseName, replay, "a run that exits nonzero", mutated(mutate, `Exit code 1\n${detected}`, true), "FAIL"],
     [caseName, replay, "a background run, read once it finished", [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected)], "PASS"],
