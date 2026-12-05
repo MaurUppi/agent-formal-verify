@@ -98,14 +98,20 @@ export function fakeTlc(dir, body, explore = `echo "${covered("Action", 1)}"; ${
   ].join("\n"));
 }
 // What everystate gives: for a listing, the actions its postcondition prints, each at column 1 of module One unless
-// it names another, and for an exploration, a dump with one edge per fired label.
-export const explored = (listed, labels) => [
-  'graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
-  'token=$(sed -n "s/^POSTCONDITION Listed//p" "$cfg")',
-  `echo "<<\\"$token\\", {${listed.map(([name, line, module = "One"]) => `<<\\"${name}\\", ${line}, 1, \\"${module}\\">>`).join(", ")}}>>"`,
-  ...labels.map((label) => `[ -z "$graph" ] || printf '%s\\n' '1 -> 2 [label="${label}",color="black",fontcolor="black"];' >> "$graph"`),
-  completed,
-].join("\n");
+// it names another, and for an exploration, a dump with one edge per fired label. The releases print the listing on one
+// line; with wrapped, it is laid out as everystate's main branch prints it, which is TLC's way, a value to a line.
+export const explored = (listed, labels, { wrapped = false } = {}) => {
+  const [open, between, close] = wrapped ? ["<< ", ",\n        ", " >>"] : ["<<", ", ", ">>"];
+  const tuple = ([name, line, module = "One"]) => `${open}${[`\\"${name}\\"`, line, 1, `\\"${module}\\"`].join(between)}${close}`;
+  const set = wrapped ? `{ ${listed.map(tuple).join(",\n     ")} }` : `{${listed.map(tuple).join(", ")}}`;
+  return [
+    'graph=$(printf "%s\\n" "$@" | grep "graph.dot$")',
+    'token=$(sed -n "s/^POSTCONDITION Listed//p" "$cfg")',
+    wrapped ? `echo "<< \\"$token\\",\n   ${set} >>"` : `echo "<<\\"$token\\", ${set}>>"`,
+    ...labels.map((label) => `[ -z "$graph" ] || printf '%s\\n' '1 -> 2 [label="${label}",color="black",fontcolor="black"];' >> "$graph"`),
+    completed,
+  ].join("\n");
+};
 export function fakeEverystate(dir, body, version = "0.4.6", explore = explored([["Step", 1]], ["Step"])) {
   return command(dir, "everystate", [
     `[ "$1" = "--version" ] && { echo "everystate ${version}"; exit 0; }`,

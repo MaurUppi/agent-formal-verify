@@ -638,11 +638,12 @@ class Everystate(_Engine):
         status, log, timed_out = self._run_listing(directory, module, f"{config}POSTCONDITION Listed{token}\n", token, definitions,
                                                    progress_label)
         written_in = _spec_module(directory, module)
+        # The releases print the set on one line; main wraps a long value as TLC does, so any space in it may be a newline.
+        printed = re.search(rf'^<<\s*"{token}",\s*\{{(.*?)\}}\s*>>$', log, re.MULTILINE | re.DOTALL)
         listed = frozenset(
             Step(name, source, int(number), seen_as=name, place=f"{source} {column}",
                  quantified=_quantified(directory / f"{source}.tla", int(number), int(column)))
-            for line in log.split("\n") if line.startswith(f'<<"{token}", ')
-            for name, number, column, found in re.findall(r'<<"([^"]+)", (\d+), (\d+), "([^"]+)">>', line)
+            for name, number, column, found in re.findall(r'<<\s*"([^"]+)",\s*(\d+),\s*(\d+),\s*"([^"]+)"\s*>>', printed[1] if printed else "")
             for source in (written_in if found == token else found,))
         return Exploration(status, log, timed_out, listed=listed)
 

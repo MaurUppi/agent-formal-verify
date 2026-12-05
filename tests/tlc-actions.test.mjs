@@ -184,6 +184,12 @@ test("everystate reports only names, so the runner does not pass steps that shar
   includes(dead.stdout, "FAIL One action Next: never fired in any run (lines 5, 7)\n");
 });
 
+test("a listing that everystate wraps over lines is read as one on a line is", () => {
+  const result = everystate(model(oneRun), explored([["Step", 5], ["Next", 7]], ["Step"], { wrapped: true }));
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  includes(result.stdout, "FAIL One action Next: never fired in any run (line 7)\n");
+});
+
 test("the HTML report holds a row for an action that never fired", () => {
   const dir = model(twoRuns);
   const report = join(dir, "report.html");
