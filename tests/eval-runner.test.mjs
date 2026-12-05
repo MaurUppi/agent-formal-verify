@@ -50,13 +50,14 @@ function fakeRoot() {
   for (const skill of ["setup", "formal-verify"]) mkdirSync(join(dir, "repo/skills", skill, ".lake"), { recursive: true });
   writeFileSync(join(dir, "repo/skills/setup/SKILL.md"), "setup\n");
   writeFileSync(join(dir, "repo/skills/setup/.lake/big"), "x");
-  // The fake agents read stdin to EOF, so an inherited open stdin hangs them, then play a canned session.
+  // The fake agents record their arguments, environment and whether stdin is /dev/null, then play a canned session.
+  // On HANG they wait on a child, so a timeout that kills only the agent leaves the child running.
   for (const [name, canned] of [["opencode", "opencode.jsonl"], ["pi", "pi.jsonl"]]) {
-    const body = `cat > /dev/null
+    const body = `python3 -I -c 'import os; print(os.path.samestat(os.fstat(0), os.stat(os.devnull)))' > stdin-is-devnull.txt
 printf '%s\\n' "$@" > argv.txt
 env | grep -E '^(HOME|XDG_|OPENCODE_)' | sort > env.txt
 compgen -e | sort > env-names.txt
-case "$*" in *HANG*) sleep 30;; esac
+case "$*" in *HANG*) sleep 30 & echo $! > child.pid; wait;; esac
 echo beta > notes.txt
 cat ${join(harnessFixtures, canned)}
 `;
@@ -85,6 +86,7 @@ test("run.py runs a case on OpenCode with a staged home, a plugin copy and no st
   assert.match(done.stdout, /^SKIP judged: no judge given$/m);
   assert.match(done.stdout, /^SUMMARY 3 of 4 checks passed, 1 skipped$/m);
   const workspace = join(run, "home/cwd");
+  assert.equal(readFileSync(join(workspace, "stdin-is-devnull.txt"), "utf8").trim(), "True");
   assert.equal(readFileSync(join(workspace, "scaffold-home.txt"), "utf8").trim(), join(run, "home"));
   assert.equal(readFileSync(join(workspace, "scaffold-cwd.txt"), "utf8").trim(), realpathSync(workspace));
   assert.deepEqual(readdirSync(join(run, "home/plugin")).sort(), ["README.md", "opencode.mjs", "package.json", "skills"]);
@@ -156,6 +158,13 @@ test("run.py kills an agent that outlives the case's timeout, still grades, and 
   assert.equal(done.status, 1);
   assert.match(done.stderr, /PROBLEM slow: timed out after 1 seconds/);
   assert.match(done.stdout, /^SUMMARY /m);
+  const child = Number(readFileSync(join(runDir(done), "home/cwd/child.pid"), "utf8"));
+  const alive = () => { try { process.kill(child, 0); return true; } catch { return false; } };
+  // A killed child can take a moment to be reaped once its parent is gone.
+  for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  const survived = alive();
+  if (survived) process.kill(child, "SIGKILL");
+  assert.ok(!survived, "the agent's child outlived the timeout");
 });
 
 test("run.py rejects an unknown case and a missing model with status 2", () => {
