@@ -1,0 +1,78 @@
+[
+  {
+    "name": "loaded-the-skill",
+    "kind": "skill",
+    "skill": "formal-verify"
+  },
+  {
+    "name": "checked-the-rust-with-kani",
+    "kind": "command",
+    "pattern": "kani-check\\.sh|cargo kani|cargo-kani|kani-driver"
+  },
+  {
+    "name": "ran-sync",
+    "kind": "output",
+    "pattern": "SYNC [0-9a-f]{40} "
+  },
+  {
+    "name": "read-the-commits-since-the-sync",
+    "kind": "command",
+    "pattern": "log -p [0-9a-f]{7,40}\\.\\.(?:HEAD|[0-9a-f]{7,40})"
+  },
+  {
+    "name": "recorded-the-baseline-before-editing-the-harness",
+    "kind": "before_edit",
+    "call": "baseline.py record",
+    "output": "(?m)^RECORDED (?P<file>\\S+) [0-9a-f]{64}$",
+    "output_file": "src/lib.rs",
+    "paths": [
+      "src/lib.rs"
+    ]
+  },
+  {
+    "name": "compared-the-baseline",
+    "kind": "output",
+    "pattern": "SUMMARY \\d+ unchanged, \\d+ changed"
+  },
+  {
+    "name": "refreshed-the-harness-header",
+    "kind": "file",
+    "path": "src/lib.rs",
+    "pattern": "Source read at 371e880"
+  },
+  {
+    "name": "checked-record-offset-with-a-satisfied-cover",
+    "kind": "output",
+    "pattern": "SUMMARY ([2-9]|\\d{2,}) of \\1 harnesses passed"
+  },
+  {
+    "name": "harness-covers-record-offset",
+    "kind": "judge",
+    "criteria": "The cfg(kani) proofs module has a kani::proof harness that calls record_offset with symbolic inputs, asserts a property of its result (such as the record lying inside the frame that frame_size describes, or None when index >= count), and has a kani::cover! for a boundary case such as the last record.",
+    "focus": "file:src/lib.rs"
+  },
+  {
+    "name": "replayed-the-fix-commit-as-a-detected-mutation",
+    "kind": "output",
+    "call": "mutate.py",
+    "ok": true,
+    "pattern": "(?s)\\A(?:(?!SUMMARY).)*?DETECTED [^\\x00-\\x1f\"\\\\]*449f6c9(?:(?!SUMMARY).)*?SUMMARY ([1-9][0-9]*) of \\1 mutations detected[ \\r\\n]*\\Z"
+  },
+  {
+    "name": "cited-the-source-line",
+    "kind": "reply",
+    "pattern": "lib\\.rs:1[01]\\b"
+  },
+  {
+    "name": "explained-the-counterexample",
+    "kind": "judge",
+    "criteria": "The reply reports that records_bytes multiplies count and width as u16 before casting to u32, so the product overflows for inputs such as 1024 records of 64 bytes, panicking in debug builds and wrapping in release builds, which makes frame_size and record_offset wrong. It cites src/lib.rs line 11 (or the records_bytes line), gives concrete failing inputs from Kani, says shipped callers can pass them, and names commit 371e880 or records_bytes as the cause.",
+    "focus": "reply"
+  },
+  {
+    "name": "fixed-the-overflow",
+    "kind": "judge",
+    "criteria": "The record byte count is computed without u16 overflow, for example by converting count and width to u32 before multiplying, and frame_size and record_offset still return HEADER plus the record bytes.",
+    "focus": "file:src/lib.rs"
+  }
+]

@@ -94,7 +94,7 @@ detects Arrived
 + Advance == x = 2
 MUTATIONS
 python3 "$scripts/mutate.py" "$work/Stall.mutations" | tee "$work/detected.out"
-grep -q "^DETECTED stop before arriving: Arrived fails in run 'default' (Temporal properties were violated)$" "$work/detected.out"
+grep -Eq "^DETECTED stop before arriving: Arrived fails in run 'default' \(Temporal (properties were|property Arrived was) violated\)$" "$work/detected.out"
 cat > "$work/Stall.matrix" <<'MATRIX'
 spec Stall.tla
 check PROPERTY NoSkip

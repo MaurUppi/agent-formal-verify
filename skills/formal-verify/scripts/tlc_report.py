@@ -194,6 +194,7 @@ body { margin: 0; padding: 24px; font: 14px/1.5 -apple-system, BlinkMacSystemFon
 .meta { display: flex; flex-wrap: wrap; gap: 16px; color: var(--muted); font-size: 13px; margin-top: 8px; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; text-transform: uppercase; }
 .badge-pass, .badge-witness { background: var(--pass-bg); color: var(--pass); }
+.badge-note { background: var(--warn-bg); color: var(--warn); }
 .badge-fail, .badge-missing, .badge-unreached, .badge-incomplete, .badge-no-run, .badge-malformed { background: var(--fail-bg); color: var(--fail); }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -354,12 +355,16 @@ def _safe_json(payload: object) -> str:
 
 
 def _result_type(result: object) -> str:
+    if result.kind:
+        return "actions"
     if result.outcome.value == "malformed":
         return "error"
     return "reach" if result.operator else "run"
 
 
 def _result_label(result: object) -> str:
+    if result.kind:
+        return result.operator or "-"
     if result.operator:
         return f"reach {result.operator} {result.label}{result.under_symmetry}".strip()
     return f"{result.label}{result.under_symmetry}" or "-"
@@ -462,7 +467,7 @@ def render_html(matrix_name: str, results: list, summary: str, *, only: str = ""
     # A file name argument that is not UTF-8 arrives with lone surrogates, which the UTF-8 page cannot hold.
     matrix_name = os.fsencode(matrix_name).decode("utf-8", "replace")
     timestamp = generated_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    has_failure = (not results) or any(r.outcome.value not in ("pass", "witness") for r in results)
+    has_failure = (not results) or any(r.outcome.value not in ("pass", "witness", "note") for r in results)
     overall = "FAIL" if has_failure else "PASS"
     overall_cls = "badge-fail" if has_failure else "badge-pass"
     total_s = sum(r.duration_s for r in results)
