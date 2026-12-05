@@ -51,9 +51,10 @@ function fakeRoot() {
   writeFileSync(join(dir, "repo/skills/setup/SKILL.md"), "setup\n");
   writeFileSync(join(dir, "repo/skills/setup/.lake/big"), "x");
   // The fake agents record their arguments, environment and whether stdin is /dev/null, then play a canned session.
-  // On HANG they wait on a child, so a timeout that kills only the agent leaves the child running.
+  // On HANG they wait on a child that adds a line to ticks.txt every 0.1 s, so a timeout that kills only the agent
+  // leaves the file growing.
   for (const [name, canned] of [["opencode", "opencode.jsonl"], ["pi", "pi.jsonl"]]) {
-    const body = `case "$*" in *HANG*) sleep 30 & echo $! > child.pid; wait;; esac
+    const body = `case "$*" in *HANG*) while :; do echo tick >> ticks.txt; sleep 0.1; done & echo $! > child.pid; wait;; esac
 python3 -I -c 'import os; print(os.path.samestat(os.fstat(0), os.stat(os.devnull)))' > stdin-is-devnull.txt
 printf '%s\\n' "$@" > argv.txt
 env | grep -E '^(HOME|XDG_|OPENCODE_)' | sort > env.txt
@@ -158,12 +159,14 @@ test("run.py kills an agent that outlives the case's timeout, still grades, and 
   assert.equal(done.status, 1);
   assert.match(done.stderr, /PROBLEM slow: timed out after 1 seconds/);
   assert.match(done.stdout, /^SUMMARY /m);
-  const child = Number(readFileSync(join(runDir(done), "home/cwd/child.pid"), "utf8"));
-  const alive = () => { try { process.kill(child, 0); return true; } catch { return false; } };
-  // A killed child can take a moment to be reaped once its parent is gone.
-  for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  const survived = alive();
-  if (survived) process.kill(child, "SIGKILL");
+  // A killed child can stay a zombie where nothing reaps it, as under a container's PID 1, so watch what it does.
+  const workspace = join(runDir(done), "home/cwd");
+  const ticks = () => readFileSync(join(workspace, "ticks.txt"), "utf8").length;
+  const before = ticks();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+  const survived = ticks() > before;
+  if (survived) process.kill(Number(readFileSync(join(workspace, "child.pid"), "utf8")), "SIGKILL");
+  assert.ok(before > 0, "the child never ran");
   assert.ok(!survived, "the agent's child outlived the timeout");
 });
 
