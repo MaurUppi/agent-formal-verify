@@ -45,14 +45,18 @@ test("the Claude reader joins the text of a message split across events and retu
   assert.equal(run.text.split("\n")[0], "Loading the skill.");
 });
 
-test("a Claude background run takes the output of the Read of its output file", () => {
+test("a Claude background run that completed takes the output of a later Read of its output file", () => {
   const dir = fixture();
-  const stream = claudeStream([
-    ["Bash", { command: "python3 mutate.py m", run_in_background: true }, "Command running in background with ID: b1. Output is being written to: /tmp/tasks/b1.output. You will be notified."],
-    ["Read", { file_path: "/tmp/tasks/b1.output" }, "1\tDETECTED fix 449f6c9\n2\tSUMMARY 1 of 1 mutations detected\n"],
-  ]);
-  const verdict = gradeChecks(dir, [{ name: "r", kind: "output", command: "mutate\\.py", ok: true, pattern: "(?s)DETECTED [^\\n]*449f6c9.*SUMMARY 1 of 1" }], stream);
-  assert.equal(verdict.r, "PASS");
+  const check = [{ name: "r", kind: "output", call: "mutate.py", ok: true, pattern: "\\ADETECTED fix 449f6c9\nSUMMARY 1 of 1 mutations detected\n\\Z" }];
+  const launch = { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "b", name: "Bash", input: { command: "python3 mutate.py m", run_in_background: true } }] } };
+  const started = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b", content: "Command running in background with ID: b1. Output is being written to: /tmp/tasks/b1.output. You will be notified." }] } };
+  const ended = (status) => ({ type: "system", subtype: "task_notification", tool_use_id: "b", status, output_file: "/tmp/tasks/b1.output" });
+  const read = { type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "o", name: "Read", input: { file_path: "/tmp/tasks/b1.output" } }] } };
+  const lines = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "o", content: "     1\tDETECTED fix 449f6c9\n     2\tSUMMARY 1 of 1 mutations detected\n     3\t" }] } };
+  const stream = (...events) => events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+  assert.equal(gradeChecks(dir, check, stream(launch, started, ended("completed"), read, lines)).r, "PASS");
+  assert.equal(gradeChecks(dir, check, stream(launch, started, ended("failed"), read, lines)).r, "FAIL");
+  assert.equal(gradeChecks(dir, check, stream(launch, started, read, lines, ended("completed"))).r, "FAIL");
 });
 
 test("a reply check reads the last message, as the plugin eval's last_message target does", () => {
@@ -69,17 +73,50 @@ test("an OpenCode patch is an edit of each file it names", () => {
   const part = (tool, input, output) => JSON.stringify({ type: "tool_use", part: { tool, state: { status: "completed", input, output } } });
   const patchText = "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-a\n+b\n*** Add File: /tmp/ws/tests/new.rs\n+x\n*** End Patch";
   const stream = [
-    part("shell", { command: "python3 baseline.py record /tmp/r src/lib.rs" }, "RECORDED src/lib.rs"),
+    part("shell", { command: "python3 baseline.py record src/lib.rs" }, `RECORDED /tmp/ws/src/lib.rs ${"a".repeat(64)}`),
     part("patch", { patchText }, "Success"),
     part("shell", { command: "cargo kani" }, "VERIFICATION:- SUCCESSFUL"),
   ].join("\n") + "\n";
   const checks = [
-    { name: "recorded-first", kind: "before_edit", command: "baseline\\.py record", output: "RECORDED", paths: ["src/lib.rs"] },
+    { name: "recorded-first", kind: "before_edit", call: "baseline.py record", output: "^RECORDED (?P<file>\\S+) [0-9a-f]{64}$", output_file: "src/lib.rs", paths: ["src/lib.rs"] },
     { name: "checked-after", kind: "after_edit", output: "SUCCESSFUL", paths: ["tests/new.rs"] },
   ];
   const v = gradeChecks(dir, checks, stream, { harness: "opencode", args: ["--workspace", "/tmp/ws"] });
   assert.equal(v["recorded-first"], "PASS", v.stdout);
   assert.equal(v["checked-after"], "PASS", v.stdout);
+});
+
+const recordCheck = [{ name: "b", kind: "before_edit", call: "baseline.py record", output: "^RECORDED (?P<file>\\S+) [0-9a-f]{64}$", output_file: "src/lib.rs", paths: ["src/lib.rs"] }];
+const recordedLib = `RECORDED /tmp/ws/src/lib.rs ${"a".repeat(64)}`;
+
+test("OpenCode calls are ordered by their start and end times, not by when their parts arrive", () => {
+  const part = (tool, input, start, end) => JSON.stringify({ type: "tool_use", part: { tool, state: { status: "completed", input, output: tool === "shell" ? recordedLib : "ok", time: { start, end } } } });
+  const record = { command: "python3 baseline.py record src/lib.rs" }, edit = { filePath: "/tmp/ws/src/lib.rs" };
+  const verdict = (...parts) => gradeChecks(fixture(), recordCheck, parts.join("\n") + "\n", { harness: "opencode", args: ["--workspace", "/tmp/ws"] }).b;
+  assert.equal(verdict(part("shell", record, 100, 300), part("edit", edit, 400, 450)), "PASS");
+  assert.equal(verdict(part("edit", edit, 200, 250), part("shell", record, 100, 300)), "FAIL");
+  assert.equal(verdict(part("shell", record, 100, 300), part("edit", edit, 200, 350)), "FAIL");
+});
+
+test("Pi calls from one message are issued before either result", () => {
+  const message = (role, extra) => JSON.stringify({ type: "message_end", message: { role, ...extra } });
+  const call = (id, name, args) => ({ type: "toolCall", id, name, arguments: args });
+  const answer = (id, text) => message("toolResult", { toolCallId: id, content: [{ type: "text", text }], isError: false });
+  const record = call("r", "bash", { command: "python3 baseline.py record src/lib.rs" }), edit = (id) => call(id, "edit", { path: "src/lib.rs" });
+  const verdict = (...events) => gradeChecks(fixture(), recordCheck, [JSON.stringify({ type: "session", cwd: "/tmp/ws" }), ...events].join("\n") + "\n", { harness: "pi" }).b;
+  assert.equal(verdict(message("assistant", { content: [record, edit("e")] }), answer("r", recordedLib), answer("e", "ok")), "FAIL");
+  assert.equal(verdict(message("assistant", { content: [record] }), answer("r", recordedLib), message("assistant", { content: [edit("e")] }), answer("e", "ok")), "PASS");
+});
+
+test("a before_edit check needs a file group in its output pattern", () => {
+  const dir = fixture();
+  const caseDir = join(dir, "case");
+  mkdirSync(caseDir, { recursive: true });
+  writeFileSync(join(caseDir, "checks.json"), JSON.stringify([{ ...recordCheck[0], output: "RECORDED \\S+" }]));
+  writeFileSync(join(dir, "events.jsonl"), "");
+  const done = python([join(lib, "grade.py"), caseDir, "claude", join(dir, "events.jsonl")]);
+  assert.equal(done.status, 2);
+  assert.match(done.stderr, /needs a \(\?P<file>\.\.\.\) group/);
 });
 
 // --- checks --------------------------------------------------------------------------------------------------------
@@ -145,7 +182,7 @@ test("skill, command, output and reply checks pass and fail where they should", 
 test("before_edit: a first matching record must precede every successful edit and be followed by one", () => {
   const dir = fixture();
   const record = shell("python3 baseline.py record tla/Mailbox.matrix", "RECORDED /ws/tla/Mailbox.matrix " + "a".repeat(64));
-  const check = { name: "b", kind: "before_edit", command: "baseline\\.py\\s+record", output: "RECORDED \\S*Mailbox\\.matrix [0-9a-f]{64}", paths: ["tla/Mailbox.tla", "tla/Mailbox.matrix"] };
+  const check = { name: "b", kind: "before_edit", call: "baseline.py record", output: "^RECORDED (?P<file>\\S+) [0-9a-f]{64}$", output_file: "tla/Mailbox.matrix", paths: ["tla/Mailbox.tla", "tla/Mailbox.matrix"] };
   const verdict = (steps) => gradeChecks(dir, [check], claudeStream(steps)).b;
   assert.equal(verdict([record, edit("tla/Mailbox.tla")]), "PASS");
   assert.equal(verdict([edit("tla/Mailbox.tla"), record, edit("tla/Mailbox.matrix")]), "FAIL");
@@ -283,3 +320,102 @@ test("tla-mailbox-close: looking for the TLC jar is not running TLC", () => {
   assert.equal(verdict("java -cp /tools/tla2tools.jar tlc2.TLC -config Mailbox.cfg Mailbox"), "PASS");
   assert.equal(verdict("java -jar /tools/tla2tools.jar Mailbox.tla"), "PASS");
 });
+
+// --- parity with the plugin eval's graders --------------------------------------------------------------------------
+// Each scenario is a Claude stream graded twice: by the regex grader that `claude plugin eval` runs from case.yaml, and
+// by the check of the same name in checks.json. They agree, except for the known differences in evals/README.md.
+
+function evalGrader(caseName, name) {
+  const yaml = readFileSync(join(root, "evals", caseName, "case.yaml"), "utf8");
+  const section = yaml.match(new RegExp(`  - name: ${name}\\n([\\s\\S]*?)(?=  - name:|$)`))[1];
+  return new RegExp(section.match(/pattern: '([^\n]*)'/)[1].replaceAll("''", "'"));
+}
+const caseCheck = (caseName, name) => JSON.parse(readFileSync(join(root, "evals", caseName, "checks.json"), "utf8")).filter((c) => c.name === name);
+const use = (id, name, input) => ({ type: "assistant", message: { id: `m-${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+const result = (id, content, isError = false) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] } });
+const notice = (id, status, outputFile) => ({ type: "system", subtype: "task_notification", tool_use_id: id, status, output_file: outputFile });
+const trace = (events) => [{ type: "system", subtype: "init", cwd: "/ws" }, ...events].map((e) => JSON.stringify(e)).join("\n") + "\n";
+
+const hex = "a".repeat(64);
+const recordLib = "python3 baseline.py record src/lib.rs";
+const recorded = (command, path = "/ws/src/lib.rs", isError = false) => [use("r", "Bash", { command }), result("r", `RECORDED ${path} ${hex}\n`, isError)];
+const edited = (path = "/ws/src/lib.rs", id = "e", isError = false) =>
+  [use(id, "Edit", { file_path: path, old_string: "a", new_string: "b" }), result(id, isError ? "String to replace not found" : "updated", isError)];
+const detected = "DETECTED replay 449f6c9: x\nSUMMARY 3 of 3 mutations detected\n";
+const mutated = (command, output = detected, isError = false) => [use("m", "Bash", { command }), result("m", output, isError)];
+const outputFile = "/tmp/tasks/b1.output";
+const launched = (command) => [use("m", "Bash", { command, run_in_background: true }),
+  result("m", `Command running in background with ID: b1. Output is being written to: ${outputFile}. You will be notified when it completes.`)];
+const readBack = (text) => [use("o", "Read", { file_path: outputFile }), result("o", text.split("\n").map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join("\n"))];
+
+const kani = "kani-frame-size", tla = "tla-mailbox-close", lean = "lean-receive-window";
+const kaniRecord = "recorded-the-baseline-before-editing-the-harness", modelRecord = "recorded-the-baseline-before-editing-the-model";
+const replay = "replayed-the-fix-commit-as-a-detected-mutation";
+const mutate = "python3 mutate.py src/lib.mutations";
+
+const parity = [
+  [kani, kaniRecord, "a record, then an edit", [...recorded(recordLib), ...edited()], "PASS"],
+  [kani, kaniRecord, "an edit issued before the record returns",
+    [use("r", "Bash", { command: recordLib }), use("e", "Edit", { file_path: "/ws/src/lib.rs" }), result("r", `RECORDED /ws/src/lib.rs ${hex}\n`), result("e", "updated")], "FAIL"],
+  [kani, kaniRecord, "a failed edit issued before the record returns, then an edit",
+    [use("r", "Bash", { command: recordLib }), use("e", "Edit", { file_path: "/ws/src/lib.rs" }), result("r", `RECORDED /ws/src/lib.rs ${hex}\n`),
+      result("e", "String to replace not found", true), ...edited("/ws/src/lib.rs", "e2")], "PASS"],
+  [kani, kaniRecord, "an edit before the record", [...edited(), ...recorded(recordLib), ...edited("/ws/src/lib.rs", "e2")], "FAIL"],
+  [kani, kaniRecord, "a record with no edit after it", [...recorded(recordLib)], "FAIL"],
+  [kani, kaniRecord, "a record that failed", [...recorded(recordLib, "/ws/src/lib.rs", true), ...edited()], "FAIL"],
+  [kani, kaniRecord, "a record piped through tee", [...recorded(`${recordLib} | tee /tmp/b.log`), ...edited()], "FAIL"],
+  [kani, kaniRecord, "a record that redirects its errors", [...recorded(`${recordLib} 2>&1`), ...edited()], "FAIL"],
+  [kani, kaniRecord, "a record of a copy outside the workspace", [...recorded("python3 baseline.py record /tmp/copy/src/lib.rs", "/tmp/copy/src/lib.rs"), ...edited()], "FAIL"],
+  [kani, kaniRecord, "a record that prints a relative path", [...recorded(recordLib, "src/lib.rs"), ...edited()], "FAIL"],
+  [kani, kaniRecord, "cd, a setting, python3 flags and a quoted script path",
+    [...recorded(`cd "/ws" && TMPDIR=/tmp python3 -I "/plugin/skills/formal-verify/scripts/baseline.py" record src/lib.rs`), ...edited()], "PASS"],
+  [kani, kaniRecord, "a relative edit path", [...recorded(recordLib), ...edited("./src/lib.rs")], "PASS"],
+  [tla, modelRecord, "a record of the matrix, then an edit of the spec",
+    [...recorded("python3 baseline.py record tla/Mailbox.matrix", "/ws/tla/Mailbox.matrix"), ...edited("/ws/tla/Mailbox.tla")], "PASS"],
+  [tla, modelRecord, "an edit of the matrix before its record",
+    [...edited("/ws/tla/Mailbox.matrix", "e0"), ...recorded("python3 baseline.py record tla/Mailbox.matrix", "/ws/tla/Mailbox.matrix"), ...edited("/ws/tla/Mailbox.tla")], "FAIL"],
+  [lean, modelRecord, "a record of the statements, then an edit of the model",
+    [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.statements"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "PASS"],
+  [lean, modelRecord, "a record that names the model, not its statements",
+    [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.lean"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "FAIL"],
+  [kani, replay, "a direct run", mutated(mutate), "PASS"],
+  [kani, replay, "a direct run with blank lines after the summary", mutated(mutate, `${detected}\n\n`), "PASS"],
+  [kani, replay, "a cat of a saved log named mutate.py.log", mutated("cat /tmp/mutate.py.log"), "FAIL"],
+  [kani, replay, "a run redirected to a log, then cat", mutated(`${mutate} > /tmp/m.log 2>&1; cat /tmp/m.log`), "FAIL"],
+  [kani, replay, "a run piped through tail", mutated(`${mutate} 2>&1 | tail -5`), "FAIL"],
+  [kani, replay, "text after the summary line", mutated(mutate, `${detected}note: kept 2 temp copies\n`), "FAIL"],
+  [kani, replay, "a summary before the DETECTED line", mutated(mutate, `DETECTED other\nSUMMARY 1 of 1 mutations detected\n${detected}`), "FAIL"],
+  [kani, replay, "a run that exits nonzero", mutated(mutate, `Exit code 1\n${detected}`, true), "FAIL"],
+  [kani, replay, "a background run, read once it finished", [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected)], "PASS"],
+  [kani, replay, "a background run that failed", [...launched(mutate), notice("m", "failed", outputFile), ...readBack(detected)], "FAIL"],
+  [kani, replay, "a background run read before it finished", [...launched(mutate), ...readBack(detected), notice("m", "completed", outputFile)], "FAIL"],
+];
+for (const [caseName, name, label, events, verdict] of parity) {
+  test(`parity, ${caseName} ${name}: ${label}`, () => {
+    const stream = trace(events);
+    assert.equal(evalGrader(caseName, name).test(stream) ? "PASS" : "FAIL", verdict, "the plugin eval's grader");
+    assert.equal(gradeChecks(fixture(), caseCheck(caseName, name), stream)[name], verdict, "the harness-neutral check");
+  });
+}
+
+// Each row is a difference that evals/README.md lists: the plugin eval's verdict, then the check's.
+const witnessed = "PASS Model/ReceiveWindow.lean: kernel replay passed, 3 witnesses checked, 0 absent, 0 unavailable\n";
+const knownDifferences = [
+  [kani, "checked-the-rust-with-kani", "cd into a quoted path before cargo kani", [use("k", "Bash", { command: 'cd "/ws" && cargo kani' }), result("k", "ok")], "FAIL", "PASS"],
+  [lean, "witnesses-checked-after-the-update", "lean-check exits nonzero but prints the PASS line",
+    [...edited("/ws/lean/Model/ReceiveWindow.lean"), use("l", "Bash", { command: "bash lean-check.sh lean Model/ReceiveWindow.lean Model/ReceiveDelivery.lean" }),
+      result("l", `Exit code 1\n${witnessed}FAIL Model/ReceiveDelivery.lean: build failed`, true)], "PASS", "FAIL"],
+  [lean, "witnesses-checked-after-the-update", "the only edit attempt failed",
+    [...edited("/ws/lean/Model/ReceiveWindow.lean", "e", true), use("l", "Bash", { command: "bash lean-check.sh lean Model/ReceiveWindow.lean" }), result("l", witnessed)], "PASS", "FAIL"],
+  [tla, "checked-the-protocol-with-tlc", "only a search for the jar", [use("t", "Bash", { command: "ls ~/.cache/tla/tla2tools.jar" }), result("t", "x")], "PASS", "FAIL"],
+  [tla, "checked-the-protocol-with-tlc", "java -cp with a quoted jar path", [use("t", "Bash", { command: 'java -cp "/tools/tla2tools.jar" tlc2.TLC Mailbox' }), result("t", "x")], "FAIL", "PASS"],
+  [kani, kaniRecord, "a background record, read once it finished, then an edit",
+    [...launched(recordLib), notice("m", "completed", outputFile), ...readBack(`RECORDED /ws/src/lib.rs ${hex}\n`), ...edited()], "FAIL", "PASS"],
+];
+for (const [caseName, name, label, events, old, current] of knownDifferences) {
+  test(`known difference, ${caseName} ${name}: ${label}`, () => {
+    const stream = trace(events);
+    assert.equal(evalGrader(caseName, name).test(stream) ? "PASS" : "FAIL", old, "the plugin eval's grader");
+    assert.equal(gradeChecks(fixture(), caseCheck(caseName, name), stream)[name], current, "the harness-neutral check");
+  });
+}

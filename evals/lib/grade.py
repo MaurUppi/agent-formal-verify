@@ -22,7 +22,7 @@ KINDS = {
     "skill": ("skill",),
     "command": ("pattern",),
     "output": ("pattern",),
-    "before_edit": ("command", "output", "paths"),
+    "before_edit": ("call", "output", "output_file", "paths"),
     "after_edit": ("output", "paths"),
     "file": ("path", "pattern"),
     "reply": ("pattern",),
@@ -50,11 +50,42 @@ def load_checks(case_dir):
         missing = [key for key in KINDS[check["kind"]] if key not in check]
         if missing:
             raise UsageError(f"{path}: check {check['name']} lacks {', '.join(missing)}")
+        if check["kind"] == "before_edit" and "(?P<file>" not in check["output"]:
+            raise UsageError(f"{path}: check {check['name']} needs a (?P<file>...) group in its output pattern")
     return checks
 
 
 def matches(pattern, text):
     return re.search(pattern, text) is not None
+
+
+# The plugin eval's graders match a command inside the JSON trace, where a line break or tab is an escape sequence,
+# so their \s only ever matches whitespace that JSON leaves as it is.
+SPACE = r"[^\S\x00-\x1f]"
+WORD = r'[^\s"\\;&|<>\x00-\x1f]'
+
+
+def direct_call(words):
+    """Return a regex for a command that runs the script words[0] directly, with words[1:] and then more arguments.
+
+    The grammar is the plugin eval graders': an optional `cd DIR &&`, NAME=value settings and python3 with flags, then
+    the script, then arguments with no ; & | < > or line break, so no pipe, redirect or second command.
+    """
+    script, *rest = words.split()
+    name = re.escape(script)
+    return (rf"(?:cd{SPACE}+(?:{WORD}+|\"[^\"\\\x00-\x1f]+\"|'[^']+'){SPACE}*&&{SPACE}*)?"
+            rf"(?:[A-Za-z_][A-Za-z_0-9]*={WORD}+{SPACE}+)*"
+            rf"(?:(?:{WORD}*/)?python3(?:\.[0-9]+)?(?:{SPACE}+-[uBIPSEsO]+)*{SPACE}+)?"
+            rf"(?:(?:{WORD}*/)?{name}|\"(?:[^\"\\\x00-\x1f]*/)?{name}\"|'(?:[^']*/)?{name}')"
+            + "".join(rf"{SPACE}+{re.escape(word)}" for word in rest)
+            + rf"{SPACE}+[^;&|<>\r\n]+")
+
+
+def runs(check, call):
+    """Whether the call's command matches the check's command regex and is a direct call of its call script, where given."""
+    if "command" in check and not matches(check["command"], call.command):
+        return False
+    return "call" not in check or re.fullmatch(direct_call(check["call"]), call.command) is not None
 
 
 def shell_calls(run):
@@ -63,7 +94,7 @@ def shell_calls(run):
 
 def check_output(check, run):
     for _, call in shell_calls(run):
-        if "command" in check and not matches(check["command"], call.command):
+        if not runs(check, call):
             continue
         if check.get("ok") and not call.ok:
             continue
@@ -76,23 +107,25 @@ def successful_edits(run, paths):
     return [i for i, call in enumerate(run.calls) if call.kind == "edit" and call.ok and call.path in paths]
 
 
-def first_match(check, run):
-    """Index of the first successful shell call that matches the check's command and output, else None."""
-    for i, call in shell_calls(run):
-        if call.ok and matches(check.get("command", ""), call.command) and matches(check["output"], call.output):
-            return i
-    return None
+def names_file(check, call, run):
+    """Whether the output matches the check's output pattern with a file group that is output_file's absolute path."""
+    for match in re.finditer(check["output"], call.output):
+        path = match.group("file")
+        if path.startswith("/") and transcript.relative(path, *run.roots) == check["output_file"]:
+            return True
+    return False
 
 
 def check_before_edit(check, run):
-    index = first_match(check, run)
-    if index is None:
+    """Pass when a successful direct call names output_file and returns before any successful edit of paths is issued."""
+    records = [call for _, call in shell_calls(run) if call.ok and runs(check, call) and names_file(check, call, run)]
+    if not records:
         return FAIL, "no successful matching call"
-    edits = successful_edits(run, check["paths"])
-    if any(i < index for i in edits):
-        return FAIL, "an edit came before the call"
-    if not any(i > index for i in edits):
+    edits = [run.calls[i] for i in successful_edits(run, check["paths"])]
+    if not edits:
         return FAIL, "no edit after the call"
+    if min(call.answered for call in records) >= min(call.issued for call in edits):
+        return FAIL, "an edit was issued before the call returned"
     return PASS, ""
 
 

@@ -19,7 +19,9 @@ class Call:
     """One tool call and its result.
 
     kind is shell, edit, read, skill or other. name is the harness's own tool name. path is relative to the
-    workspace when inside it. ok is False for an error result or a nonzero shell exit.
+    workspace when inside it. ok is False for an error result, a nonzero shell exit or no result. issued and
+    answered order calls within one run: event positions for Claude and Pi, the tool's start and end times for
+    OpenCode. answered is None for a call with no result.
     """
 
     kind: str
@@ -29,6 +31,8 @@ class Call:
     skill: str
     output: str
     ok: bool
+    issued: int | float | None
+    answered: int | float | None
 
 
 @dataclass(frozen=True)
@@ -42,9 +46,13 @@ class Usage:
 
 @dataclass(frozen=True)
 class Run:
-    """text is all assistant text joined by newlines, reply the last assistant text."""
+    """text is all assistant text joined by newlines, reply the last assistant text.
+
+    roots are the directories that paths are made relative to: the workspace given, then the stream's own cwd.
+    """
 
     workspace: str | None
+    roots: tuple[str, ...]
     calls: tuple[Call, ...]
     text: str
     reply: str
@@ -95,33 +103,41 @@ def _text_of(content):
     return ""
 
 
-def _run(workspace, calls, texts, usage):
+def _run(roots, entries, texts, usage):
+    """Freeze the call dicts, relativising paths against each root. The first root is the run's workspace."""
+    roots = tuple(root for root in roots if root)
+    calls = tuple(Call(**{**entry, "path": relative(entry["path"], *roots)}) for entry in entries)
     texts = [text for text in texts if text]
-    return Run(workspace, tuple(calls), "\n".join(texts), texts[-1] if texts else "", usage)
+    return Run(roots[0] if roots else None, roots, calls, "\n".join(texts), texts[-1] if texts else "", usage)
 
 
-def _finish(entries, *workspaces):
-    """Freeze call dicts, relativising paths against each workspace."""
-    return [Call(e["kind"], e["name"], e["command"], relative(e["path"], *workspaces), e["skill"], e["output"], e["ok"]) for e in entries]
-
-
-def _entry(kind, name, command="", path="", skill="", output="", ok=True):
-    return {"kind": kind, "name": name, "command": command, "path": path, "skill": skill, "output": output, "ok": ok}
+def _entry(kind, name, command="", path="", skill="", output="", ok=False):
+    return {"kind": kind, "name": name, "command": command, "path": path, "skill": skill, "output": output, "ok": ok,
+            "issued": None, "answered": None}
 
 
 CLAUDE_EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
 def read_claude(lines, workspace=None):
-    """Read Claude Code stream-json. Assistant events repeat per content block under one message id."""
+    """Read Claude Code stream-json. Assistant events repeat per content block under one message id.
+
+    A shell run sent to the background ends with a task notification, which says whether it completed. Its output is
+    the last Read of its output file after that notification.
+    """
     pending, entries, texts, message_ids = {}, [], [], []
     results, fallback = [], {}
-    background = {}  # output file of a run sent to the background -> its shell call
+    finished = {}  # output file of a background run that has ended -> its shell call
     stream_cwd = None
-    for event in events(lines):
+    for position, event in enumerate(events(lines)):
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
             stream_cwd = stream_cwd or event.get("cwd")
+        elif kind == "system" and event.get("subtype") == "task_notification":
+            call = pending.get(event.get("tool_use_id"))
+            if call is not None and call["kind"] == "shell" and event.get("output_file"):
+                call["ok"] = event.get("status") == "completed"
+                finished[event["output_file"]] = call
         elif kind == "result" and isinstance(event.get("usage"), dict):
             results.append(event["usage"])
         elif kind == "assistant":
@@ -134,27 +150,23 @@ def read_claude(lines, workspace=None):
                 if block.get("type") == "text":
                     texts.append(block.get("text", ""))
                 elif block.get("type") == "tool_use":
-                    entries.append(_claude_call(block))
+                    entries.append({**_claude_call(block), "issued": position})
                     pending[block.get("id")] = entries[-1]
         elif kind == "user":
             content = (event.get("message") or {}).get("content")
             for block in content if isinstance(content, list) else []:
                 call = pending.get(block.get("tool_use_id")) if block.get("type") == "tool_result" else None
                 if call is not None:
-                    call["output"] = _text_of(block.get("content"))
-                    call["ok"] = not block.get("is_error")
-                    started = re.search(r"Output is being written to: (\S+?)\.(?:\s|$)", call["output"])
-                    if call["kind"] == "shell" and started:
-                        background[started.group(1)] = call
-                    owner = background.get(call["path"]) if call["kind"] == "read" and call["ok"] else None
+                    call.update(output=_text_of(block.get("content")), ok=not block.get("is_error"), answered=position)
+                    owner = finished.get(call["path"]) if call["kind"] == "read" and call["ok"] else None
                     if owner is not None:
-                        # A background run's output arrives through a Read of its output file, one numbered line each.
-                        owner["output"] += "\n" + re.sub(r"(?m)^\s*\d+\t", "", call["output"])
+                        # The Read shows the output file one numbered line at a time.
+                        owner.update(output=re.sub(r"(?m)^ *\d+\t", "", call["output"]), answered=position)
     usages = results or list(fallback.values())
     tokens_in = sum(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0) for u in usages)
     tokens_out = sum(u.get("output_tokens", 0) for u in usages)
     usage = Usage(len(message_ids), tokens_in, tokens_out)
-    return _run(workspace or stream_cwd, _finish(entries, workspace, stream_cwd), texts, usage)
+    return _run((workspace, stream_cwd), entries, texts, usage)
 
 
 def _claude_call(block):
@@ -175,7 +187,11 @@ OPENCODE_EDITS = {"edit", "write", "multiedit", "patch", "apply_patch"}
 
 
 def read_opencode(lines, workspace=None):
-    """Read `opencode run --format json`. Events carry no cwd, so the workspace is passed in."""
+    """Read `opencode run --format json`. Events carry no cwd, so the workspace is passed in.
+
+    A tool part arrives when its tool has finished, so its start and end times order the calls. A stream that lacks
+    them falls back to the order of the parts.
+    """
     entries, texts = [], []
     requests = tokens_in = tokens_out = 0
     for event in events(lines):
@@ -190,7 +206,10 @@ def read_opencode(lines, workspace=None):
             tokens_out += counts.get("output", 0) + counts.get("reasoning", 0)
         elif event.get("type") == "tool_use":
             entries.extend(_opencode_calls(part))
-    return _run(workspace, _finish(entries, workspace), texts, Usage(requests, tokens_in, tokens_out))
+    if not all(isinstance(e["issued"], (int, float)) and isinstance(e["answered"], (int, float)) for e in entries):
+        for index, entry in enumerate(entries):
+            entry["issued"] = entry["answered"] = index
+    return _run((workspace,), entries, texts, Usage(requests, tokens_in, tokens_out))
 
 
 # A patch names each file it changes on a line of its own text, as `*** Update File: src/lib.rs`.
@@ -199,8 +218,9 @@ PATCH_FILE = re.compile(r"(?m)^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.
 
 def _opencode_calls(part):
     """Return the calls of one tool part: one edit for each file that a patch names, else one call."""
-    args = (part.get("state") or {}).get("input") or {}
-    call = _opencode_call(part)
+    state = part.get("state") or {}
+    args, time = state.get("input") or {}, state.get("time") or {}
+    call = {**_opencode_call(part), "issued": time.get("start"), "answered": time.get("end")}
     if call["kind"] != "edit" or call["path"]:
         return [call]
     return [{**call, "path": path} for path in PATCH_FILE.findall(args.get("patchText") or "")] or [call]
@@ -233,7 +253,7 @@ def read_pi(lines, workspace=None):
     pending, entries, texts = {}, [], []
     requests = tokens_in = tokens_out = 0
     stream_cwd = None
-    for event in events(lines):
+    for position, event in enumerate(events(lines)):
         if event.get("type") == "session":
             stream_cwd = stream_cwd or event.get("cwd")
         if event.get("type") != "message_end":
@@ -248,13 +268,12 @@ def read_pi(lines, workspace=None):
                 if part.get("type") == "text":
                     texts.append(part.get("text", ""))
                 elif part.get("type") == "toolCall":
-                    entries.append(_pi_call(part))
+                    entries.append({**_pi_call(part), "issued": position})
                     pending[part.get("id")] = entries[-1]
         elif message.get("role") == "toolResult" and message.get("toolCallId") in pending:
-            call = pending[message["toolCallId"]]
-            call["output"] = _text_of(message.get("content"))
-            call["ok"] = not message.get("isError")
-    return _run(workspace or stream_cwd, _finish(entries, workspace, stream_cwd), texts, Usage(requests, tokens_in, tokens_out))
+            pending[message["toolCallId"]].update(output=_text_of(message.get("content")), ok=not message.get("isError"),
+                                                  answered=position)
+    return _run((workspace, stream_cwd), entries, texts, Usage(requests, tokens_in, tokens_out))
 
 
 def _pi_call(part):
