@@ -228,6 +228,13 @@ test("after_edit: a matching successful call follows the first successful edit",
   assert.equal(verdict([edit("m.lean"), pass]), "PASS");
   assert.equal(verdict([pass, edit("m.lean")]), "FAIL");
   assert.equal(verdict([edit("m.lean", true), pass]), "FAIL");
+  // OpenCode sends a part once its tool finishes, so a check that started before the edit can arrive after it.
+  const timed = (tool, input, output, start, end) => JSON.stringify({ type: "tool_use", part: { tool, state: { status: "completed", input, output, time: { start, end } } } });
+  const opencode = (...parts) => gradeChecks(dir, [check], parts.join("\n") + "\n", { harness: "opencode", args: ["--workspace", "/tmp/ws"] }).a;
+  const leanCheck = (start, end) => timed("shell", { command: "bash lean-check.sh" }, "PASS x kernel replay passed, 2 witnesses checked, 0 absent, 0 unavailable", start, end);
+  const leanEdit = timed("edit", { filePath: "/tmp/ws/m.lean" }, "ok", 200, 250);
+  assert.equal(opencode(leanEdit, leanCheck(300, 900)), "PASS");
+  assert.equal(opencode(leanEdit, leanCheck(100, 900)), "FAIL");
 });
 
 test("file and judge checks read the workspace, and skip when there is none or no judge", () => {
@@ -380,6 +387,8 @@ const kani = "kani-frame-size", tla = "tla-mailbox-close", lean = "lean-receive-
 const kaniRecord = "recorded-the-baseline-before-editing-the-harness", modelRecord = "recorded-the-baseline-before-editing-the-model";
 const replay = "replayed-the-fix-commit-as-a-detected-mutation";
 const mutate = "python3 mutate.py src/lib.mutations";
+const witnessed = "PASS Model/ReceiveWindow.lean: kernel replay passed, 3 witnesses checked, 0 absent, 0 unavailable\n";
+const leanCheck = "bash lean-check.sh lean Model/ReceiveWindow.lean";
 
 const parity = [
   [kani, kaniRecord, "a record, then an edit", [...recorded(recordLib), ...edited()], "PASS"],
@@ -406,6 +415,8 @@ const parity = [
     [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.statements"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "PASS"],
   [lean, modelRecord, "a record that names the model, not its statements",
     [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.lean"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "FAIL"],
+  [lean, "witnesses-checked-after-the-update", "a background lean-check launched after the edit",
+    [...edited("/ws/lean/Model/ReceiveWindow.lean"), ...launched(leanCheck), notice("m", "completed", outputFile), ...readBack(witnessed)], "PASS"],
 ];
 // mutate.py prints a note before the summary for a Lean model.
 const leanNote = "NOTE Lean detections mean existing proofs fail, not that theorem statements are false or hypotheses satisfiable.\n";
@@ -437,7 +448,6 @@ for (const [caseName, name, label, events, verdict] of parity) {
 }
 
 // Each row is a difference that evals/README.md lists: the plugin eval's verdict, then the check's.
-const witnessed = "PASS Model/ReceiveWindow.lean: kernel replay passed, 3 witnesses checked, 0 absent, 0 unavailable\n";
 const kaniDetected = "DETECTED replay 449f6c9: x\nSUMMARY 3 of 3 mutations detected\n";
 // A SessionStart hook can put its events before init, as in one December 2026 baseline trace.
 const hooked = (events) => `${JSON.stringify({ type: "system", subtype: "hook_started", hook_name: "SessionStart:startup" })}\n${trace(events)}`;
@@ -447,7 +457,9 @@ const knownDifferences = [
     [...edited("/ws/lean/Model/ReceiveWindow.lean"), use("l", "Bash", { command: "bash lean-check.sh lean Model/ReceiveWindow.lean Model/ReceiveDelivery.lean" }),
       result("l", `Exit code 1\n${witnessed}FAIL Model/ReceiveDelivery.lean: build failed`, true)], "PASS", "FAIL"],
   [lean, "witnesses-checked-after-the-update", "the only edit attempt failed",
-    [...edited("/ws/lean/Model/ReceiveWindow.lean", "e", true), use("l", "Bash", { command: "bash lean-check.sh lean Model/ReceiveWindow.lean" }), result("l", witnessed)], "PASS", "FAIL"],
+    [...edited("/ws/lean/Model/ReceiveWindow.lean", "e", true), use("l", "Bash", { command: leanCheck }), result("l", witnessed)], "PASS", "FAIL"],
+  [lean, "witnesses-checked-after-the-update", "a background lean-check launched before the edit and read after it",
+    [...launched(leanCheck), ...edited("/ws/lean/Model/ReceiveWindow.lean"), notice("m", "completed", outputFile), ...readBack(witnessed)], "PASS", "FAIL"],
   [tla, "checked-the-protocol-with-tlc", "only a search for the jar", [use("t", "Bash", { command: "ls ~/.cache/tla/tla2tools.jar" }), result("t", "x")], "PASS", "FAIL"],
   [tla, "checked-the-protocol-with-tlc", "java -cp with a quoted jar path", [use("t", "Bash", { command: 'java -cp "/tools/tla2tools.jar" tlc2.TLC Mailbox' }), result("t", "x")], "FAIL", "PASS"],
   [kani, kaniRecord, "a background record, read once it finished, then an edit",

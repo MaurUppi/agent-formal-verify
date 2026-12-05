@@ -130,10 +130,12 @@ def check_before_edit(check, run):
 
 
 def check_after_edit(check, run):
+    """Pass when a matching successful call is issued after the first successful edit of paths is issued."""
     edits = successful_edits(run, check["paths"])
     if not edits:
         return FAIL, "no successful edit"
-    after = [call for i, call in shell_calls(run) if i > edits[0] and call.ok and matches(check["output"], call.output)
+    first = min(run.calls[i].issued for i in edits)
+    after = [call for _, call in shell_calls(run) if call.issued > first and call.ok and matches(check["output"], call.output)
              and matches(check.get("command", ""), call.command)]
     return (PASS, "") if after else (FAIL, "no matching call after the first edit")
 
