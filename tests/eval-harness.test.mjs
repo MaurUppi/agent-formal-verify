@@ -40,6 +40,19 @@ for (const [harness, file, workspace] of [["claude", "claude.jsonl", ""], ["open
   });
 }
 
+test("file paths resolve as the harness's tools resolve them: relative to the workspace, and without Pi's @ prefix", () => {
+  const dir = fixture();
+  const file = join(dir, "pi.jsonl");
+  const edit = (id, path) => JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id, name: "edit", arguments: { path } }] } });
+  const paths = ["@src/lib.rs", "../cwd/src/lib.rs", "src/../src/lib.rs", "/tmp/home/cwd/./src/lib.rs", "../other/x.rs"];
+  writeFileSync(file, [JSON.stringify({ type: "session", cwd: "/tmp/home/cwd" }), ...paths.map((p, i) => edit(`e${i}`, p))].join("\n") + "\n");
+  const script = "import json, sys; sys.path.insert(0, sys.argv[1]); import transcript; " +
+    "print(json.dumps([c.path for c in transcript.read_pi(open(sys.argv[2])).calls]))";
+  const done = python(["-c", script, lib, file]);
+  assert.equal(done.status, 0, done.stderr);
+  assert.deepEqual(JSON.parse(done.stdout), ["src/lib.rs", "src/lib.rs", "src/lib.rs", "src/lib.rs", "/tmp/home/other/x.rs"]);
+});
+
 test("the Claude reader joins the text of a message split across events and returns every text", () => {
   const run = reading("claude", "claude.jsonl");
   assert.equal(run.text.split("\n")[0], "Loading the skill.");

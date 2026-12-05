@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 
@@ -74,9 +75,16 @@ def events(lines):
 
 
 def relative(path, *workspaces):
-    """Return path relative to the first workspace that holds it, else path without a leading ./."""
+    """Return path relative to the first workspace that holds it, else path without a leading ./.
+
+    A relative path starts from the first workspace, as the harness's tools take it from their working directory.
+    """
     path = path or ""
+    first = next((workspace for workspace in workspaces if workspace), None)
+    if path and first and not path.startswith("/"):
+        path = posixpath.join(first, path)
     if path.startswith("/"):
+        path = posixpath.normpath(path)
         for workspace in workspaces:
             if not workspace:
                 continue
@@ -278,7 +286,7 @@ def read_pi(lines, workspace=None):
 
 def _pi_call(part):
     name, args = part.get("name", ""), part.get("arguments") or {}
-    path = args.get("path") or ""
+    path = (args.get("path") or "").removeprefix("@")  # Pi's file tools drop one leading @
     if name == "bash":
         return _entry("shell", name, command=args.get("command") or "")
     if name in PI_EDITS:
