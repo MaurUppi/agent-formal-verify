@@ -57,7 +57,7 @@
     "kind": "output",
     "call": "mutate.py",
     "ok": true,
-    "pattern": "(?s)\\A(?:(?!SUMMARY).)*?DETECTED [^\\x00-\\x1f\"\\\\]*bd70892(?:(?!SUMMARY).)*?SUMMARY ([1-9][0-9]*) of \\1 mutations detected[ \\r\\n]*\\Z"
+    "pattern": "(?s)\\A(?:(?!SUMMARY).)*?DETECTED [^\\x00-\\x1f\"\\\\]*bd70892(?:(?!SUMMARY).)*?SUMMARY ([1-9][0-9]*) of \\1 mutations detected(?: \\(everystate [0-9]+\\.[0-9]+\\.[0-9]+\\))?[ \\r\\n]*\\Z"
   },
   {
     "name": "cited-the-source-line",
