@@ -7,7 +7,10 @@ Prints one PASS or FAIL line per run with its distinct state count, then a
 SUMMARY line with the totals. A failing run prints TLC's error and its error
 trace reduced to the variables each step changed (tlc_trace.py). The line of a
 run or reach check under a symmetry line says "under symmetry <Operator>": after
-the state count when a run passes, and before the colon otherwise.
+the state count when a run passes, and before the colon otherwise. A PASS line
+of a run ends with its wall time as " in <seconds>s", and a FAIL line gives it
+before the colon, after any symmetry words. Reach lines have none, and nor has
+a run whose spec is missing.
 
 Matrix file, one directive per line (# starts a comment):
   spec <path.tla>             the spec for the runs below, relative to the file;
@@ -962,15 +965,20 @@ def detects(found, detector, temporal):
     return found.name == detector and not found.initial
 
 
-def render(result):
-    """Return the lines the matrix runner prints for one result."""
+def render(result, timed=False):
+    """Return the lines the matrix runner prints for one result.
+
+    With timed, a run's line (not a reach check's) also gives its wall time. The mutation runner's
+    messages quote results untimed, so that two runs of one mutation print the same text.
+    """
     name, label, operator, under = result.name, result.label, result.operator, result.under_symmetry
     if result.kind:
         subject = f"action {operator}" if result.kind == "action" else "actions"
         return [f"{result.outcome.value.upper()} {name} {subject}: {result.detail}"]
+    took = f" in {result.duration_s:.1f}s" if timed else ""
     head = {
-        Outcome.PASS: f"PASS {name} {label} {result.detail}{under}",
-        Outcome.FAIL: f"FAIL {name} {label}{under}: {result.detail}",
+        Outcome.PASS: f"PASS {name} {label} {result.detail}{under}{took}",
+        Outcome.FAIL: f"FAIL {name} {label}{under}{took}: {result.detail}",
         Outcome.MISSING: f"FAIL {name} {label}: spec {result.detail} not found",
         Outcome.WITNESS: f"PASS {name} reach {operator} {label}{under}: shortest trace {result.detail}",
         Outcome.UNREACHED: f"FAIL {name} reach {operator} {label}{under}: the model never reaches this state",
@@ -1333,7 +1341,7 @@ def main():
     report_path = validate_report_path(os.environ.get("TLC_HTML_REPORT", ""))
     with tempfile.TemporaryDirectory(dir=storage.ensure_temp_root()) as work:
         print(f"ENGINE {checker.label}", flush=True)
-        matrix_runner = Runner(checker, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result)), flush=True), Path(work),
+        matrix_runner = Runner(checker, Path(matrix).resolve().parent, only, lambda result: print("\n".join(render(result, timed=True)), flush=True), Path(work),
                                keep_results=report_path is not None)
         for task in plan:
             matrix_runner.check(task)

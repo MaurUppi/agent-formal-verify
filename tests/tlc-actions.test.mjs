@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { covered, entry, excludes, explored, fakeEverystate, fakeTlc, fixture, includes, removeFixtures, run } from "./helpers.mjs";
+import { covered, entry, excludes, explored, fakeEverystate, fakeTlc, fixture, includes, removeFixtures, run, untimed } from "./helpers.mjs";
 
 afterEach(removeFixtures);
 
@@ -50,7 +50,7 @@ const resetNeverFires = coverageByN({
 test("an action that no run fires fails the matrix, and an unfired line exempts it", () => {
   const failed = tlc(model(twoRuns), resetNeverFires);
   assert.equal(failed.status, 1, failed.stdout);
-  assert.equal(failed.stdout, "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 10 distinct states found\nPASS One n=2 20 distinct states found\n"
+  assert.equal(untimed(failed.stdout), "ENGINE TLC 2.19 (custom JAR)\nPASS One n=1 10 distinct states found in <t>s\nPASS One n=2 20 distinct states found in <t>s\n"
     + "FAIL One action Reset: never fired in any run (line 8)\nSUMMARY 2 of 2 runs passed, 30 distinct states in total, 1 action never fired\n");
 
   const exempt = tlc(model([...twoRuns, "unfired Reset"]), resetNeverFires);
