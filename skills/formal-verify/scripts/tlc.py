@@ -1102,8 +1102,12 @@ def action_verdicts(checker, matrix_dir, runs, exempt, work):
     if shared := [step for step in (_alike(listed - empty) & (judged | doubtful)) - unseen if step.name not in exempt]:
         undecided.append(f"each step named {_named(shared, name)}, as {checker.name} reports only the name; "
                          "use TLC_ENGINE=tlc or give each step its own operator")
+    # A set empty for only some values of an outer quantifier leaves in every run a step that no run shows to stand for it.
+    at_quantifier = {step.name for step in failing if step.quantified}
+    hint = f"; {checker.name} lists a quantifier over an empty set as a step too, so check with TLC_ENGINE=tlc"
     results = [] if capped else [
-        Result(Outcome.FAIL, name, operator=action, detail=f"never fired in any run ({_at(places, name)})", kind="action")
+        Result(Outcome.FAIL, name, operator=action, kind="action",
+               detail=f"never fired in any run ({_at(places, name)}){hint if action in at_quantifier else ''}")
         for action, places in _by_name(failing)]
     results += [Result(Outcome.NOTE, name, detail=f"not decided for {reason}", kind="actions") for reason in undecided]
     exempted = f"; unfired exempts {', '.join(sorted(exempt))}" if exempt else ""

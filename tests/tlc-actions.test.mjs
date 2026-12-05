@@ -249,10 +249,17 @@ test("a quantifier that one run leaves empty and another expands is judged by it
   excludes(dead.stdout, "action Next");
 });
 
-test("a quantifier that every run leaves empty never fired", () => {
+// A set empty for only some values of an outer quantifier leaves such a step in every run, which TLC does not list.
+const standInHint = "; everystate lists a quantifier over an empty set as a step too, so check with TLC_ENGINE=tlc\n";
+
+test("a quantifier that every run leaves empty never fired, and the line says to check with TLC", () => {
   const result = quantified([], { neitherExpands: true });
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  includes(result.stdout, "FAIL One action Next: never fired in any run (line 7)\n");
+  includes(result.stdout, `FAIL One action Next: never fired in any run (line 7)${standInHint}`);
+
+  // One step of the name at a quantifier is enough for the hint.
+  const mixed = everystate(model(oneRun, "\n\n\n\n\n\n\\E e \\in E : Fail(e)"), explored([["Next", 5], ["Next", 7]], []));
+  includes(mixed.stdout, `FAIL One action Next: never fired in any run (lines 5, 7)${standInHint}`);
 });
 
 // Line 6 holds a real step that starts at a quantifier. Only the run whose set at line 7 holds a value lists it, and
@@ -342,7 +349,7 @@ test("a step that everystate places in its listing wrapper is one step of the sp
   // A spec may only extend the module that defines Spec, and its steps written in Spec stand there.
   const extending = model(oneRun, "EXTENDS Lib");
   writeFileSync(join(extending, "Lib.tla"), `Spec == TRUE\n\n\n\n\n\n\\E f \\in F : Corrupt(f)\n`);
-  includes(everystate(extending, written([])).stdout, "FAIL One action Action: never fired in any run (line 7 of Lib)\n");
+  includes(everystate(extending, written([])).stdout, `FAIL One action Action: never fired in any run (line 7 of Lib)${standInHint}`);
 });
 
 test("a step of another module than the spec's is named with that module", () => {

@@ -98,6 +98,26 @@ fi
 sed -i.orig 's/m = f \/\\ m # f/m = f/' "$work/nested/Nested.tla"
 bash "$scripts/tlc-matrix.sh" "$work/nested/Nested.matrix" | tee "$work/nested.out"
 grep -q "^PASS Nested actions: $fired\$" "$work/nested.out"
+# A set empty for only some values of an outer quantifier leaves a step that cannot fire in every run. everystate
+# fails it and says to check with TLC, which lists no such step and passes.
+cat > "$work/nested/Triangle.tla" <<'EOF'
+---- MODULE Triangle ----
+EXTENDS Naturals
+VARIABLE a
+Swap(i, j) == a[j] > a[i] /\ a' = [a EXCEPT ![i] = a[j], ![j] = a[i]]
+Tick == a' = a
+Next == Tick \/ \E i \in 1..3 : \E j \in 1..(i-1) : Swap(i, j)
+Spec == a = [i \in 1..3 |-> 3 - i] /\ [][Next]_a
+====
+EOF
+printf 'spec Triangle.tla\nrun default |\n' > "$work/nested/Triangle.matrix"
+if [ "${TLC_ENGINE:-tlc}" = "everystate" ]; then
+  rejected bash "$scripts/tlc-matrix.sh" "$work/nested/Triangle.matrix" | tee "$work/nested.out"
+  grep -q '^FAIL Triangle action Next: never fired in any run (line 6); .*, so check with TLC_ENGINE=tlc$' "$work/nested.out"
+else
+  bash "$scripts/tlc-matrix.sh" "$work/nested/Triangle.matrix" | tee "$work/nested.out"
+  grep -q "^PASS Triangle actions: $fired\$" "$work/nested.out"
+fi
 # everystate names a body written under the quantifier as it names what it lists for the empty set.
 cat > "$work/nested/Body.tla" <<'EOF'
 ---- MODULE Body ----
