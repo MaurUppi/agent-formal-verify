@@ -55,6 +55,15 @@ test("a Claude background run takes the output of the Read of its output file", 
   assert.equal(verdict.r, "PASS");
 });
 
+test("a reply check reads the last message, as the plugin eval's last_message target does", () => {
+  const dir = fixture();
+  const message = (id, text) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } });
+  const stream = (...texts) => [JSON.stringify({ type: "system", subtype: "init", cwd: "/ws" }), ...texts.map((t, i) => message(`m${i}`, t))].join("\n") + "\n";
+  const checks = [{ name: "cited", kind: "reply", pattern: "mailbox\\.c:30\\b" }];
+  assert.equal(gradeChecks(dir, checks, stream("The wait is at mailbox.c:30.", "Fixed the hang."))["cited"], "FAIL");
+  assert.equal(gradeChecks(dir, checks, stream("Reading the code.", "Fixed the hang at mailbox.c:30."))["cited"], "PASS");
+});
+
 test("an OpenCode patch is an edit of each file it names", () => {
   const dir = fixture();
   const part = (tool, input, output) => JSON.stringify({ type: "tool_use", part: { tool, state: { status: "completed", input, output } } });

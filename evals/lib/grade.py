@@ -163,7 +163,7 @@ def run_check(check, run, judge=None):
             return SKIP, f"workspace file {check['path']} not available"
         return (PASS, "") if matches(check["pattern"], text) else (FAIL, "")
     if kind == "reply":
-        return (PASS, "") if matches(check["pattern"], run.text) else (FAIL, "")
+        return (PASS, "") if matches(check["pattern"], run.reply) else (FAIL, "")
     return check_judge(check, run, judge)
 
 
