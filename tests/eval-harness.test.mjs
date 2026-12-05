@@ -354,8 +354,7 @@ const recordLib = "python3 baseline.py record src/lib.rs";
 const recorded = (command, path = "/ws/src/lib.rs", isError = false) => [use("r", "Bash", { command }), result("r", `RECORDED ${path} ${hex}\n`, isError)];
 const edited = (path = "/ws/src/lib.rs", id = "e", isError = false) =>
   [use(id, "Edit", { file_path: path, old_string: "a", new_string: "b" }), result(id, isError ? "String to replace not found" : "updated", isError)];
-const detected = "DETECTED replay 449f6c9: x\nSUMMARY 3 of 3 mutations detected\n";
-const mutated = (command, output = detected, isError = false) => [use("m", "Bash", { command }), result("m", output, isError)];
+const mutated = (command, output, isError = false) => [use("m", "Bash", { command }), result("m", output, isError)];
 const outputFile = "/tmp/tasks/b1.output";
 const launched = (command) => [use("m", "Bash", { command, run_in_background: true }),
   result("m", `Command running in background with ID: b1. Output is being written to: ${outputFile}. You will be notified when it completes.`)];
@@ -391,18 +390,26 @@ const parity = [
     [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.statements"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "PASS"],
   [lean, modelRecord, "a record that names the model, not its statements",
     [...recorded("python3 baseline.py record lean/Model/ReceiveWindow.lean", "/ws/lean/Model/ReceiveWindow.lean"), ...edited("/ws/lean/Model/ReceiveWindow.lean")], "FAIL"],
-  [kani, replay, "a direct run", mutated(mutate), "PASS"],
-  [kani, replay, "a direct run with blank lines after the summary", mutated(mutate, `${detected}\n\n`), "PASS"],
-  [kani, replay, "a cat of a saved log named mutate.py.log", mutated("cat /tmp/mutate.py.log"), "FAIL"],
-  [kani, replay, "a run redirected to a log, then cat", mutated(`${mutate} > /tmp/m.log 2>&1; cat /tmp/m.log`), "FAIL"],
-  [kani, replay, "a run piped through tail", mutated(`${mutate} 2>&1 | tail -5`), "FAIL"],
-  [kani, replay, "text after the summary line", mutated(mutate, `${detected}note: kept 2 temp copies\n`), "FAIL"],
-  [kani, replay, "a summary before the DETECTED line", mutated(mutate, `DETECTED other\nSUMMARY 1 of 1 mutations detected\n${detected}`), "FAIL"],
-  [kani, replay, "a run that exits nonzero", mutated(mutate, `Exit code 1\n${detected}`, true), "FAIL"],
-  [kani, replay, "a background run, read once it finished", [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected)], "PASS"],
-  [kani, replay, "a background run that failed", [...launched(mutate), notice("m", "failed", outputFile), ...readBack(detected)], "FAIL"],
-  [kani, replay, "a background run read before it finished", [...launched(mutate), ...readBack(detected), notice("m", "completed", outputFile)], "FAIL"],
 ];
+// mutate.py prints a note before the summary for a Lean model.
+const leanNote = "NOTE Lean detections mean existing proofs fail, not that theorem statements are false or hypotheses satisfiable.\n";
+for (const [caseName, fix, note] of [[kani, "449f6c9", ""], [tla, "bd70892", ""], [lean, "479f713", leanNote]]) {
+  const detected = `DETECTED replay ${fix}: x\n${note}SUMMARY 3 of 3 mutations detected\n`;
+  parity.push(
+    [caseName, replay, "a direct run", mutated(mutate, detected), "PASS"],
+    [caseName, replay, "a direct run with blank lines after the summary", mutated(mutate, `${detected}\n\n`), "PASS"],
+    [caseName, replay, "a cat of a saved log named mutate.py.log", mutated("cat /tmp/mutate.py.log", detected), "FAIL"],
+    [caseName, replay, "a run redirected to a log, then cat", mutated(`${mutate} > /tmp/m.log 2>&1; cat /tmp/m.log`, detected), "FAIL"],
+    [caseName, replay, "a run piped through tail", mutated(`${mutate} 2>&1 | tail -5`, detected), "FAIL"],
+    [caseName, replay, "text after the summary line", mutated(mutate, `${detected}note: kept 2 temp copies\n`), "FAIL"],
+    [caseName, replay, "the engine after the count (#449)", mutated(mutate, detected.replace("detected\n", "detected (everystate 0.4.6)\n")), "FAIL"],
+    [caseName, replay, "a summary before the DETECTED line", mutated(mutate, `DETECTED other\nSUMMARY 1 of 1 mutations detected\n${detected}`), "FAIL"],
+    [caseName, replay, "a run that exits nonzero", mutated(mutate, `Exit code 1\n${detected}`, true), "FAIL"],
+    [caseName, replay, "a background run, read once it finished", [...launched(mutate), notice("m", "completed", outputFile), ...readBack(detected)], "PASS"],
+    [caseName, replay, "a background run that failed", [...launched(mutate), notice("m", "failed", outputFile), ...readBack(detected)], "FAIL"],
+    [caseName, replay, "a background run read before it finished", [...launched(mutate), ...readBack(detected), notice("m", "completed", outputFile)], "FAIL"],
+  );
+}
 for (const [caseName, name, label, events, verdict] of parity) {
   test(`parity, ${caseName} ${name}: ${label}`, () => {
     const stream = trace(events);

@@ -53,11 +53,11 @@ function fakeRoot() {
   // The fake agents record their arguments, environment and whether stdin is /dev/null, then play a canned session.
   // On HANG they wait on a child, so a timeout that kills only the agent leaves the child running.
   for (const [name, canned] of [["opencode", "opencode.jsonl"], ["pi", "pi.jsonl"]]) {
-    const body = `python3 -I -c 'import os; print(os.path.samestat(os.fstat(0), os.stat(os.devnull)))' > stdin-is-devnull.txt
+    const body = `case "$*" in *HANG*) sleep 30 & echo $! > child.pid; wait;; esac
+python3 -I -c 'import os; print(os.path.samestat(os.fstat(0), os.stat(os.devnull)))' > stdin-is-devnull.txt
 printf '%s\\n' "$@" > argv.txt
 env | grep -E '^(HOME|XDG_|OPENCODE_)' | sort > env.txt
 compgen -e | sort > env-names.txt
-case "$*" in *HANG*) sleep 30 & echo $! > child.pid; wait;; esac
 echo beta > notes.txt
 cat ${join(harnessFixtures, canned)}
 `;
