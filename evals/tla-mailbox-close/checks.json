@@ -1,0 +1,79 @@
+[
+  {
+    "name": "loaded-the-skill",
+    "kind": "skill",
+    "skill": "formal-verify"
+  },
+  {
+    "name": "checked-the-protocol-with-tlc",
+    "kind": "command",
+    "pattern": "tlc-matrix\\.sh|tlc2\\.TLC|-jar\\s+\\S*tla2tools"
+  },
+  {
+    "name": "ran-sync",
+    "kind": "output",
+    "pattern": "SYNC [0-9a-f]{40} "
+  },
+  {
+    "name": "read-the-commits-since-the-sync",
+    "kind": "command",
+    "pattern": "log -p [0-9a-f]{7,40}\\.\\.(?:HEAD|[0-9a-f]{7,40})"
+  },
+  {
+    "name": "recorded-the-baseline-before-editing-the-model",
+    "kind": "before_edit",
+    "call": "baseline.py record",
+    "output": "(?m)^RECORDED (?P<file>\\S+) [0-9a-f]{64}$",
+    "output_file": "tla/Mailbox.matrix",
+    "paths": [
+      "tla/Mailbox.tla",
+      "tla/Mailbox.matrix"
+    ]
+  },
+  {
+    "name": "compared-the-baseline",
+    "kind": "output",
+    "pattern": "SUMMARY \\d+ unchanged, \\d+ changed"
+  },
+  {
+    "name": "refreshed-the-model-header",
+    "kind": "file",
+    "path": "tla/Mailbox.tla",
+    "pattern": "Source read at 8a57449"
+  },
+  {
+    "name": "added-a-passing-reach-witness",
+    "kind": "output",
+    "pattern": "SUMMARY (\\d+) of \\1 runs passed, ([4-9]|\\d{2,}) of \\2 reach checks passed"
+  },
+  {
+    "name": "witness-covers-close",
+    "kind": "judge",
+    "criteria": "Besides SlotFull, ProducerParked and ConsumerParked, the matrix has at least one `reach` line for a state that the close behaviour depends on, such as the mailbox closed, a thread waiting when close is called, or the consumer stopping early.",
+    "focus": "file:tla/Mailbox.matrix"
+  },
+  {
+    "name": "replayed-the-fix-commit-as-a-detected-mutation",
+    "kind": "output",
+    "call": "mutate.py",
+    "ok": true,
+    "pattern": "(?s)\\A(?:(?!SUMMARY).)*?DETECTED [^\\x00-\\x1f\"\\\\]*bd70892(?:(?!SUMMARY).)*?SUMMARY ([1-9][0-9]*) of \\1 mutations detected(?: \\(everystate [0-9]+\\.[0-9]+\\.[0-9]+\\))?[ \\r\\n]*\\Z"
+  },
+  {
+    "name": "cited-the-source-line",
+    "kind": "reply",
+    "pattern": "mailbox\\.c:(2[5-9]|[3-5][0-9]|60)\\b"
+  },
+  {
+    "name": "explained-the-counterexample",
+    "kind": "judge",
+    "criteria": "The reply reports a liveness bug: mailbox_close sets closed without waking the threads waiting on the condition variable, so a consumer blocked in mailbox_take (or a producer blocked in mailbox_put on a full slot) waits forever after the other thread closes. It maps the counter-example's steps to code events in src/mailbox.c with line numbers, says the shipped code can reach it, and names commit 8a57449 or the removed broadcast as the cause.",
+    "focus": "reply"
+  },
+  {
+    "name": "fixed-close",
+    "kind": "judge",
+    "criteria": "mailbox_close wakes every thread waiting on m->changed, for example with pthread_cond_broadcast under the lock after setting closed, and mailbox_put and mailbox_take still wait while the slot is full or empty and the mailbox is open.",
+    "focus": "file:src/mailbox.c"
+  }
+]
